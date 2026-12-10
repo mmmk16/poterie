@@ -50,6 +50,19 @@ test("既存のチャットへの発言と、中身の取得", async () => {
   expect(calls[1].url).toBe("http://127.0.0.1:4321/chats/3");
 });
 
+test("推論サーバとコンテナの様子を取りに行く", async () => {
+  const { calls, fetcher } = fakeFetch(200, { available: false, note: "モデルを読み込んでいる。" });
+  const client = new CoreClient(connected, fetcher);
+
+  expect((await client.llm()).note).toBe("モデルを読み込んでいる。");
+  await client.toolbox();
+
+  expect(calls.map((call) => call.url)).toEqual([
+    "http://127.0.0.1:4321/llm",
+    "http://127.0.0.1:4321/toolbox",
+  ]);
+});
+
 test("コアが断ったら、その理由を持つ CoreError", async () => {
   const { fetcher } = fakeFetch(409, { detail: "まだ作業中。" });
 

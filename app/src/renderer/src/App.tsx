@@ -7,7 +7,7 @@ import { StatusBanner } from "./StatusBanner";
 /** いま開いているもの。番号ならそのチャット、"new" なら新しいチャットの入力。 */
 export type Selection = number | "new";
 
-const EMPTY: AppState = { core: { state: "starting", note: "" }, chats: [], toolboxNote: "" };
+const EMPTY: AppState = { core: { state: "starting", note: "" }, chats: [], toolboxNote: "", llmNote: "" };
 
 export function App() {
   const [state, setState] = useState<AppState>(EMPTY);
@@ -32,7 +32,7 @@ export function App() {
     <div className="app">
       <Sidebar chats={state.chats} selection={selection} onSelect={setSelection} />
       <main className="main">
-        <StatusBanner core={state.core} toolboxNote={state.toolboxNote} />
+        <StatusBanner core={state.core} toolboxNote={state.toolboxNote} llmNote={state.llmNote} />
         <ChatView
           key={selection}
           selection={selection}

@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from poterie import cli, connection
-from poterie.config import Config
+from poterie.config import Config, LLMSettings
 
 CHAT = {
     "id": 3,
@@ -201,3 +201,38 @@ def test_serve_passes_the_stdin_option_to_the_server(config, capsys, monkeypatch
     cli.main(["core", "serve"], config=config)
 
     assert served == [True, False]
+
+
+def test_llm_command_shows_what_would_be_launched(tmp_path, capsys, monkeypatch):
+    model = tmp_path / "m.gguf"
+    model.write_text("")
+    config = Config(data_dir=tmp_path, llm=LLMSettings(model=model, context=8192))
+    monkeypatch.setattr("poterie.llm_server._which", lambda name: f"/opt/bin/{name}")
+
+    code = cli.main(["llm", "command"], config=config)
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert out.startswith("/opt/bin/llama-server --model ")
+    assert "--ctx-size 8192" in out and "--port 9931" in out
+
+
+def test_llm_serve_replaces_itself_with_llama_server(tmp_path, monkeypatch):
+    model = tmp_path / "m.gguf"
+    model.write_text("")
+    config = Config(data_dir=tmp_path, llm=LLMSettings(model=model))
+    monkeypatch.setattr("poterie.llm_server._which", lambda name: f"/opt/bin/{name}")
+    executed = []
+    monkeypatch.setattr("os.execv", lambda path, argv: executed.append((path, argv)))
+
+    cli.main(["llm", "serve"], config=config)
+
+    assert executed[0][0] == "/opt/bin/llama-server"
+    assert executed[0][1][:2] == ["/opt/bin/llama-server", "--model"]
+
+
+def test_llm_commands_explain_a_missing_model(config, capsys):
+    code = cli.main(["llm", "command"], config=config)
+
+    assert code == 1
+    assert "model" in capsys.readouterr().out

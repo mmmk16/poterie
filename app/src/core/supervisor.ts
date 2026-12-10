@@ -2,7 +2,7 @@
 
 import type { CoreStatus } from "./types";
 
-export const START_TIMEOUT_MS = 90_000; // 出口の中継（Squid）の待ちがあるので長め
+export const START_TIMEOUT_MS = 300_000; // コアはモデルの読み込み（最大 3 分）とコンテナの起動を待つ
 export const STOP_TIMEOUT_MS = 15_000;
 const POLL_MS = 500;
 
@@ -32,6 +32,8 @@ export class Supervisor {
   private queue: Promise<void> = Promise.resolve();
   /** 人間が頼んだ起動と停止の回数。起こし直しが古くなっていないかを見分ける。 */
   private requests = 0;
+  /** 列に並んでいて、まだ始まっていない「止める」依頼の数。モデルの読み込みで起動は長く待つ。 */
+  private stopsWaiting = 0;
 
   constructor(private readonly deps: SupervisorDeps) {}
 
@@ -42,10 +44,12 @@ export class Supervisor {
 
   /** 自分で立てたコアを止める。繋いだだけのコアには触らない。 */
   stop(): Promise<void> {
+    this.stopsWaiting++;
     return this.enqueue(() => this.stopNow());
   }
 
   restart(): Promise<void> {
+    this.stopsWaiting++;
     return this.enqueue(async () => {
       await this.stopNow();
       await this.startNow();
@@ -70,6 +74,7 @@ export class Supervisor {
   }
 
   private async stopNow(): Promise<void> {
+    this.stopsWaiting--;
     this.requests++;
     const process = this.process;
     this.process = null;
@@ -86,6 +91,7 @@ export class Supervisor {
 
   private async launch(): Promise<void> {
     this.set("starting");
+    if (this.stopsWaiting > 0) return;
     if (await this.deps.isHealthy()) {
       this.set("running");
       return;
@@ -94,7 +100,9 @@ export class Supervisor {
     this.process = process;
     void process.exited.then(() => this.onExit(process));
     for (let waited = 0; waited < START_TIMEOUT_MS; waited += POLL_MS) {
-      if (this.process !== process) return; // 待つ間に止められたか、落ちた
+      if (this.process !== process) return; // 待つ間に落ちた
+      // 止める依頼が並んだら、待つのをやめて順番を譲る。立てたコアは、その依頼が止める。
+      if (this.stopsWaiting > 0) return;
       if (await this.deps.isHealthy()) {
         this.set("running");
         return;

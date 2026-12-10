@@ -8,7 +8,7 @@ export const STATE_LABELS: Record<ChatState, string> = {
 };
 
 export const CORE_LABELS: Record<CoreStatus["state"], string> = {
-  starting: "コアを起動しています…",
+  starting: "コアを起動しています…（モデルの読み込みに時間がかかることがあります）",
   running: "稼働中",
   stopped: "コアは止まっています。",
   failed: "コアを起動できませんでした。",

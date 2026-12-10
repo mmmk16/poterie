@@ -213,3 +213,15 @@ test("立てた直後に落ちても、起こし直して稼働中になる", as
   expect(state.spawned).toHaveLength(2);
   expect(supervisor.status.state).toBe("running");
 });
+
+test("起動を待っている途中でも、止める依頼はすぐ効く", async () => {
+  const { state, supervisor } = world();
+  state.healthyAfterSpawn = false;
+
+  const starting = supervisor.start();
+  const stopping = supervisor.stop();
+  await Promise.all([starting, stopping]);
+
+  expect(state.spawned.every((process) => !process.killed)).toBe(true);
+  expect(supervisor.status.state).toBe("stopped");
+});

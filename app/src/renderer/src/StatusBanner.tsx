@@ -4,10 +4,11 @@ import { CORE_LABELS } from "./labels";
 interface Props {
   core: CoreStatus;
   toolboxNote: string;
+  llmNote: string;
 }
 
-/** 画面の上の帯。コアが使えないときと、コンテナのツールが使えないときに理由を出す。 */
-export function StatusBanner({ core, toolboxNote }: Props) {
+/** 画面の上の帯。コア、推論サーバ、コンテナのツールが使えないときに理由を出す。 */
+export function StatusBanner({ core, toolboxNote, llmNote }: Props) {
   if (core.state !== "running") {
     return (
       <div className={`banner ${core.state}`}>
@@ -16,8 +17,11 @@ export function StatusBanner({ core, toolboxNote }: Props) {
       </div>
     );
   }
-  if (toolboxNote) {
-    return <div className="banner warning">コンテナのツールは使えません。{toolboxNote}</div>;
-  }
-  return null;
+  if (!llmNote && !toolboxNote) return null;
+  return (
+    <div className="banner warning">
+      {llmNote && <div>推論サーバは使えません。{llmNote}</div>}
+      {toolboxNote && <div>コンテナのツールは使えません。{toolboxNote}</div>}
+    </div>
+  );
 }

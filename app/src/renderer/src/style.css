@@ -116,6 +116,9 @@ textarea {
 .banner.failed {
   background: var(--bad);
 }
+.banner div {
+  white-space: pre-wrap;
+}
 .banner pre {
   margin: 6px 0 0;
   white-space: pre-wrap;

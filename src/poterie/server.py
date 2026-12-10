@@ -8,6 +8,7 @@ import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Callable
 from typing import NoReturn
 
 import uvicorn
@@ -19,6 +20,7 @@ from poterie.api import create_app
 from poterie.config import Config
 from poterie.executor import Executor, Unavailable
 from poterie.llm import LLM
+from poterie.llm_server import LLMServer
 from poterie.memory import Memory
 from poterie.sandbox import Sandbox
 from poterie.store import Store
@@ -39,19 +41,33 @@ class Core:
     _store: Store
     _connection_path: Path
     _sandbox: Sandbox | None
+    _llm_server: LLMServer
+
+    def llm_note(self) -> str:
+        """推論サーバが使えない理由。使えるなら空。"""
+        return self._llm_server.note()
 
     def stop(self) -> None:
-        """片付ける。作業中のチャットは「中断」として残し、立てたコンテナは消す。"""
+        """片付ける。作業中のチャットは「中断」として残し、立てたコンテナと推論サーバは止める。"""
         self.socket.close()
         self.agent.request_stop()  # 以後、残ったスレッドが「中断」を書き換えないようにする
         self._store.interrupt_working()
         self._connection_path.unlink(missing_ok=True)
         if self._sandbox is not None:
             self._sandbox.stop()
+        self._llm_server.stop()
 
 
-def start(config: Config, sandbox: Sandbox | None = None) -> Core:
-    """コアを組み立てる。前回「作業中」のまま残ったチャットは「中断」に直す。"""
+def start(
+    config: Config,
+    sandbox: Sandbox | None = None,
+    llm_server: LLMServer | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> Core:
+    """コアを組み立てる。前回「作業中」のまま残ったチャットは「中断」に直す。
+
+    推論サーバが動いていなければ立てる。should_stop が真を返したら、モデルの読み込みを待つのをやめる。
+    """
     store = Store(config.db_path)
     store.interrupt_working()
     memory = Memory(config.memory_path, config.memory_limit)
@@ -59,7 +75,11 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
     sandbox = sandbox or Sandbox(
         config.folders, secrets.token_urlsafe(32), config.allowed_hosts, config.proxy_config_path
     )
+    # モデルの読み込みは時間がかかるので、先に始めておき、コンテナを立てたあとで待つ。
+    llm_server = llm_server or LLMServer(config.llm, config.llm_url, config.llm_log_path)
+    llm_server.launch()
     executor = _start_executor(config, sandbox)
+    llm_server.wait_until_ready(should_stop)
     started = not isinstance(executor, Unavailable)
     note = "" if started else executor.reason
     tools = Tools(
@@ -82,6 +102,7 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
     except BaseException:
         if started:  # 立てたコンテナを残さない
             sandbox.stop()
+        llm_server.stop()
         raise
     return Core(
         app=create_app(
@@ -91,6 +112,7 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
             token,
             toolbox_note=note,
             blocked=sandbox.blocked if started else list,
+            llm_note=llm_server.note,
         ),
         socket=listener,
         agent=agent,
@@ -98,6 +120,7 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
         _store=store,
         _connection_path=config.connection_path,
         _sandbox=sandbox if started else None,
+        _llm_server=llm_server,
     )
 
 
@@ -147,9 +170,11 @@ def serve(config: Config, stop_on_stdin_close: bool = False) -> NoReturn:
         threading.Thread(target=_stop_when_stdin_closes, daemon=True).start()
     core = None
     try:
-        core = start(config)
+        core = start(config, should_stop=lambda: stop_requested)
         if core.toolbox_note:
             print(f"コンテナのツールは使えません。{core.toolbox_note}", flush=True)
+        if llm_note := core.llm_note():
+            print(f"推論サーバは使えません。{llm_note}", flush=True)
         web = uvicorn.Server(
             uvicorn.Config(
                 core.app, log_level="warning", timeout_graceful_shutdown=SHUTDOWN_WAIT_SECONDS

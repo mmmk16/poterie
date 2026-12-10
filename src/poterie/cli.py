@@ -1,12 +1,14 @@
 """CLI。接続情報ファイルを読み、HTTP でコアと話す薄い入口。"""
 
 import argparse
+import os
+import shlex
 from pathlib import Path
 
 import httpx
 
 from poterie import config as config_module
-from poterie import connection, sandbox, server
+from poterie import connection, llm_server, sandbox, server
 from poterie.config import Config
 
 STATE_LABELS = {"working": "作業中", "done": "完了", "interrupted": "中断", "failed": "失敗"}
@@ -31,6 +33,8 @@ def main(
         return args.run(args, config, transport)
     except CoreNotRunning:
         print(NOT_RUNNING)
+    except llm_server.CannotLaunch as error:
+        print(error)
     except httpx.HTTPStatusError as error:
         print(error.response.json().get("detail", error.response.text))
     return 1
@@ -38,7 +42,7 @@ def main(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="poterie", description="ローカル LLM のハーネス")
-    groups = parser.add_subparsers(required=True, metavar="{core,chat,memory,toolbox}")
+    groups = parser.add_subparsers(required=True, metavar="{core,chat,memory,toolbox,llm}")
 
     core = groups.add_parser("core", help="コアの起動と状態").add_subparsers(required=True)
     serve = core.add_parser("serve", help="コアを起動する")
@@ -70,6 +74,10 @@ def _parser() -> argparse.ArgumentParser:
     box.add_parser("build", help="ツール用のイメージを作る").set_defaults(run=_toolbox_build)
     box.add_parser("status", help="ツールが使えるか確かめる").set_defaults(run=_toolbox_status)
     box.add_parser("blocked", help="塞がれた宛先を見る").set_defaults(run=_toolbox_blocked)
+
+    llm = groups.add_parser("llm", help="推論サーバ（llama-server）").add_subparsers(required=True)
+    llm.add_parser("serve", help="設定どおりに起動する").set_defaults(run=_llm_serve)
+    llm.add_parser("command", help="起動するコマンドを見る").set_defaults(run=_llm_command)
     return parser
 
 
@@ -176,4 +184,15 @@ def _toolbox_blocked(args, config, transport) -> int:
     print("コアを起動してから塞がれた宛先（許可するなら config.toml の allowed_hosts に足す）:")
     for host in hosts:
         print(host)
+    return 0
+
+
+def _llm_serve(args, config, transport) -> int:
+    command = llm_server.command(config.llm, config.llm_url)
+    os.execv(command[0], command)  # llama-server に置き換わる。止めるには Ctrl+C
+    return 0
+
+
+def _llm_command(args, config, transport) -> int:
+    print(shlex.join(llm_server.command(config.llm, config.llm_url)))
     return 0

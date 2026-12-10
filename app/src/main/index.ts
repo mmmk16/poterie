@@ -26,7 +26,7 @@ const projectFolder = process.env.POTERIE_PROJECT_DIR ?? dirname(app.getAppPath(
 const connectionFile = connectionPath(process.env, homedir());
 const client = new CoreClient(() => readConnection(connectionFile));
 
-let state: AppState = { core: { state: "stopped", note: "" }, chats: [], toolboxNote: "" };
+let state: AppState = { core: { state: "stopped", note: "" }, chats: [], toolboxNote: "", llmNote: "" };
 let seen: Chat[] | null = null; // 前回の一覧。通知するかどうかを決めるのに使う
 let openChatId: number | null = null;
 let window: BrowserWindow | null = null;
@@ -63,8 +63,10 @@ async function refreshToolbox(): Promise<void> {
 async function poll(): Promise<void> {
   if (state.core.state !== "running") return;
   let chats: Chat[];
+  let llmNote: string;
   try {
     chats = await client.listChats();
+    llmNote = (await client.llm()).note; // あとから止まることもあるので、毎回確かめる
   } catch {
     return; // 起動し直しの途中など。次の回でまた読む
   }
@@ -73,7 +75,7 @@ async function poll(): Promise<void> {
     if (shouldNotify(chat, { focused, openChatId })) notify(chat);
   }
   seen = chats;
-  publish({ chats });
+  publish({ chats, llmNote });
 }
 
 function notify(chat: Chat): void {

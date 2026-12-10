@@ -1,7 +1,7 @@
 /** コアの HTTP API を呼ぶ。トークンを持つので、メインプロセスだけで使う。 */
 
 import type { Connection } from "./connection";
-import type { Chat, ChatDetail, Toolbox } from "./types";
+import type { Availability, Chat, ChatDetail } from "./types";
 
 /** コアに繋げない。動いていないか、起動の途中。 */
 export class CoreUnavailable extends Error {
@@ -49,8 +49,12 @@ export class CoreClient {
     return (await this.request<{ id: number }>("POST", `/chats/${id}/messages`, { message })).id;
   }
 
-  toolbox(): Promise<Toolbox> {
+  toolbox(): Promise<Availability> {
     return this.request("GET", "/toolbox");
+  }
+
+  llm(): Promise<Availability> {
+    return this.request("GET", "/llm");
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

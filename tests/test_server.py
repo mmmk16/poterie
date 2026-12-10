@@ -315,3 +315,43 @@ def test_blocked_hosts_come_from_the_started_container(tmp_path):
         assert client.get("/toolbox/blocked").json() == {"hosts": ["blocked.example"]}
     finally:
         core.stop()
+
+
+class FakeLLMServer:
+    """推論サーバの面倒を見たことにする。呼ばれた順を覚える。"""
+
+    def __init__(self, calls, note=""):
+        self.calls = calls
+        self._note = note
+
+    def launch(self):
+        self.calls.append("llm launch")
+
+    def wait_until_ready(self, should_stop):
+        self.calls.append("llm wait")
+
+    def note(self):
+        return self._note
+
+    def stop(self):
+        self.calls.append("llm stop")
+
+
+def test_llm_server_loads_while_the_container_starts_and_is_stopped_at_the_end(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+    box = FakeSandbox()
+
+    core = server.start(config, sandbox=box, llm_server=FakeLLMServer(box.calls))
+    core.stop()
+
+    assert box.calls == ["llm launch", "start", "llm wait", "stop", "llm stop"]
+
+
+def test_llm_note_is_served_by_the_api(config):
+    core = server.start(config, llm_server=FakeLLMServer([], note="モデルを読み込んでいる。"))
+    try:
+        target = connection.read(config.connection_path)
+        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert client.get("/llm").json() == {"available": False, "note": "モデルを読み込んでいる。"}
+    finally:
+        core.stop()

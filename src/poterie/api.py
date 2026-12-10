@@ -26,11 +26,13 @@ def create_app(
     token: str,
     toolbox_note: str = "",
     blocked: Callable[[], list[str]] = list,
+    llm_note: Callable[[], str] = str,
 ) -> FastAPI:
     """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
     toolbox_note は、コンテナのツールが使えない理由。使えるなら空。
     blocked は、出口の中継が拒んだ宛先を返す関数。
+    llm_note は、推論サーバが使えない理由を返す関数。使えるなら空を返す。
     """
 
     def existing_chat(chat_id: int) -> dict:
@@ -86,6 +88,11 @@ def create_app(
     @app.get("/memory")
     def get_memory() -> dict:
         return {"text": memory.read(), "limit": memory.limit}
+
+    @app.get("/llm")
+    def get_llm() -> dict:
+        note = llm_note()
+        return {"available": not note, "note": note}
 
     @app.get("/toolbox")
     def get_toolbox() -> dict:

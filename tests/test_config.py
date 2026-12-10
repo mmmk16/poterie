@@ -87,3 +87,26 @@ def test_allowed_hosts_default_to_none_and_come_from_config_file(tmp_path):
     cfg = config.load(env={}, home=tmp_path)
 
     assert cfg.allowed_hosts == ("pypi.org", ".github.com")
+
+
+def test_llm_settings_default_to_the_recommended_values(tmp_path):
+    llm = config.load(env={}, home=tmp_path).llm
+
+    assert llm.model is None
+    assert (llm.context, llm.parallel, llm.reasoning) == (32768, 1, False)
+    assert (llm.temperature, llm.top_p, llm.top_k, llm.presence_penalty) == (0.7, 0.8, 20, 1.5)
+
+
+def test_llm_section_is_read_and_model_path_is_expanded(tmp_path):
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text(
+        '[llm]\nmodel = "~/models/a.gguf"\ncontext = 16384\npresence_penalty = 0.5\nunknown = 1\n'
+    )
+
+    llm = config.load(env={}, home=tmp_path).llm
+
+    assert llm.model == Path("~/models/a.gguf").expanduser()
+    assert llm.context == 16384
+    assert llm.presence_penalty == 0.5
+    assert llm.temperature == 0.7

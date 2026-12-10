@@ -27,7 +27,8 @@ export interface ChatDetail extends Chat {
   operations: Operation[];
 }
 
-export interface Toolbox {
+/** 部品（コンテナのツール、推論サーバ）が使えるか。note は使えない理由。 */
+export interface Availability {
   available: boolean;
   note: string;
 }
@@ -43,6 +44,7 @@ export interface AppState {
   core: CoreStatus;
   chats: Chat[];
   toolboxNote: string;
+  llmNote: string;
 }
 
 /** 失敗を例外ではなく値で返す。IPC を越えても理由の文面が崩れない。 */
