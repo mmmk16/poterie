@@ -1,0 +1,83 @@
+"""コアの HTTP API。アプリと CLI はここだけを通してコアと話す。"""
+
+import secrets
+
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from poterie.agent import Agent
+from poterie.memory import Memory
+from poterie.store import WORKING, Store
+
+TITLE_LENGTH = 40
+
+
+class MessageIn(BaseModel):
+    """人間の発言。"""
+
+    message: str = Field(min_length=1)
+
+
+def create_app(store: Store, memory: Memory, agent: Agent, token: str) -> FastAPI:
+    """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。"""
+
+    def check_token(authorization: str | None = Header(default=None)) -> None:
+        expected = f"Bearer {token}".encode()
+        if not secrets.compare_digest((authorization or "").encode(), expected):
+            raise HTTPException(status_code=401, detail="トークンが違う。")
+
+    def existing_chat(chat_id: int) -> dict:
+        chat = store.get_chat(chat_id)
+        if chat is None:
+            raise HTTPException(status_code=404, detail="そのチャットはない。")
+        return chat
+
+    def accept(chat_id: int, text: str, background: BackgroundTasks) -> None:
+        """発言を保存し、返答を待たせずにエージェントを裏で回す。"""
+        store.add_message(chat_id, "user", text)
+        background.add_task(agent.run, chat_id)
+
+    # 仕様のページはトークンの確認を通らないので、出さない。
+    app = FastAPI(
+        title="poterie",
+        dependencies=[Depends(check_token)],
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+
+    @app.get("/health")
+    def health() -> dict:
+        return {"status": "ok"}
+
+    @app.get("/chats")
+    def list_chats() -> list[dict]:
+        return store.list_chats()
+
+    @app.post("/chats")
+    def create_chat(body: MessageIn, background: BackgroundTasks) -> dict:
+        chat_id = store.create_chat(body.message[:TITLE_LENGTH], state=WORKING)
+        accept(chat_id, body.message, background)
+        return {"id": chat_id}
+
+    @app.get("/chats/{chat_id}")
+    def get_chat(chat_id: int) -> dict:
+        chat = existing_chat(chat_id)
+        return chat | {
+            "messages": store.messages(chat_id),
+            "operations": store.operations(chat_id),
+        }
+
+    @app.post("/chats/{chat_id}/messages")
+    def send_message(chat_id: int, body: MessageIn, background: BackgroundTasks) -> dict:
+        existing_chat(chat_id)
+        if not store.begin_work(chat_id):
+            raise HTTPException(status_code=409, detail="まだ作業中。終わってから送ること。")
+        accept(chat_id, body.message, background)
+        return {"id": chat_id}
+
+    @app.get("/memory")
+    def get_memory() -> dict:
+        return {"text": memory.read(), "limit": memory.limit}
+
+    return app

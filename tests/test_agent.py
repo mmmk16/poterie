@@ -1,0 +1,169 @@
+import pytest
+
+from poterie.agent import Agent
+from poterie.llm import Reply, ToolCall
+from poterie.memory import Memory
+from poterie.store import DONE, FAILED, Store
+from poterie.tools import Tools
+
+
+class FakeLLM:
+    """用意した返答を順に返す。尽きたら最後の返答を繰り返す。"""
+
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.requests = []
+
+    def complete(self, messages, tools):
+        self.requests.append(messages)
+        reply = self._replies[0]
+        if len(self._replies) > 1:
+            self._replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def update_memory(text, call_id="c1"):
+    return Reply(content="", tool_calls=[ToolCall(call_id, "memory_update", {"text": text})])
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path / "poterie.db")
+
+
+@pytest.fixture
+def memory(tmp_path):
+    return Memory(tmp_path / "memory.md", limit=2200)
+
+
+def start(store, memory, llm, text="こんにちは", max_turns=20):
+    """依頼を 1 つ持つチャットを作り、エージェントを最後まで回す。"""
+    chat_id = store.create_chat(text)
+    store.add_message(chat_id, "user", text)
+    Agent(store, memory, llm, Tools(memory), max_turns=max_turns).run(chat_id)
+    return chat_id
+
+
+def test_immediate_answer(store, memory):
+    llm = FakeLLM(Reply("やあ、どうも\n二行目"))
+
+    chat_id = start(store, memory, llm)
+
+    chat = store.get_chat(chat_id)
+    assert (chat["state"], chat["note"]) == (DONE, "やあ、どうも")
+    assert [m["role"] for m in store.messages(chat_id)] == ["user", "assistant"]
+    assert store.messages(chat_id)[-1]["content"] == "やあ、どうも\n二行目"
+
+
+def test_tool_call_then_answer(store, memory):
+    llm = FakeLLM(update_memory("好きな色は青"), Reply("覚えました"))
+
+    chat_id = start(store, memory, llm, "好きな色は青だと覚えて")
+
+    assert memory.read() == "好きな色は青"
+    assert store.get_chat(chat_id)["state"] == DONE
+    messages = store.messages(chat_id)
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant"]
+    assert messages[1]["tool_calls"][0]["function"]["name"] == "memory_update"
+    assert messages[2]["tool_call_id"] == "c1"
+    (op,) = store.operations(chat_id)
+    assert (op["tool"], op["args"], op["ok"]) == ("memory_update", {"text": "好きな色は青"}, True)
+    assert "+好きな色は青" in op["result"]
+
+
+def test_second_request_carries_tool_call_and_result(store, memory):
+    llm = FakeLLM(update_memory("青"), Reply("覚えました"))
+
+    start(store, memory, llm)
+
+    second = llm.requests[1]
+    assert second[-2]["role"] == "assistant"
+    assert second[-2]["tool_calls"][0]["id"] == "c1"
+    assert second[-1] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": "memory.md を更新した（1/2200 文字）。",
+    }
+
+
+def test_failed_tool_is_reported_to_model_and_recorded(store, memory):
+    llm = FakeLLM(update_memory("あ" * 2201), Reply("長すぎました"))
+
+    chat_id = start(store, memory, llm)
+
+    assert "上限" in llm.requests[1][-1]["content"]
+    assert store.operations(chat_id)[0]["ok"] is False
+    assert store.get_chat(chat_id)["state"] == DONE
+
+
+def test_stops_after_max_turns(store, memory):
+    llm = FakeLLM(update_memory("同じことの繰り返し"))
+
+    chat_id = start(store, memory, llm, max_turns=20)
+
+    chat = store.get_chat(chat_id)
+    assert chat["state"] == FAILED
+    assert "20" in chat["note"]
+    assert len(llm.requests) == 20
+
+
+def test_system_prompt_comes_first_and_contains_memory(store, memory):
+    memory.write("好きな色は青")
+    llm = FakeLLM(Reply("青です"))
+
+    start(store, memory, llm, "好きな色は？")
+
+    first, second = llm.requests[0]
+    assert first["role"] == "system"
+    assert "好きな色は青" in first["content"]
+    assert second == {"role": "user", "content": "好きな色は？"}
+
+
+def test_llm_error_marks_chat_failed(store, memory):
+    llm = FakeLLM(ConnectionError("推論サーバに繋がらない"))
+
+    chat_id = start(store, memory, llm)
+
+    chat = store.get_chat(chat_id)
+    assert chat["state"] == FAILED
+    assert "推論サーバに繋がらない" in chat["note"]
+
+
+def test_tool_call_left_without_result_is_patched_on_resume(store, memory):
+    """ツール実行の途中でコアが止まると、結果のない呼び出しが残る。再開時に補う。"""
+    chat_id = store.create_chat("途中で止まった")
+    store.add_message(chat_id, "user", "覚えて")
+    store.add_message(
+        chat_id,
+        "assistant",
+        "",
+        tool_calls=[
+            {"id": "c1", "type": "function", "function": {"name": "memory_update", "arguments": "{}"}},
+            {"id": "c2", "type": "function", "function": {"name": "memory_update", "arguments": "{}"}},
+        ],
+    )
+    store.add_message(chat_id, "tool", "更新した", tool_call_id="c1")
+    store.add_message(chat_id, "user", "もう一度")
+    llm = FakeLLM(Reply("はい"))
+
+    Agent(store, memory, llm, Tools(memory), max_turns=20).run(chat_id)
+
+    sent = llm.requests[0][1:]
+    assert [(m["role"], m.get("tool_call_id")) for m in sent] == [
+        ("user", None),
+        ("assistant", None),
+        ("tool", "c1"),
+        ("tool", "c2"),
+        ("user", None),
+    ]
+    assert "中断" in sent[3]["content"]
+
+
+def test_empty_tool_call_id_is_kept(store, memory):
+    llm = FakeLLM(update_memory("青", call_id=""), Reply("覚えました"))
+
+    start(store, memory, llm)
+
+    assert llm.requests[1][-1]["tool_call_id"] == ""

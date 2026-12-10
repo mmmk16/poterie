@@ -1,0 +1,141 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from poterie.api import create_app
+from poterie.memory import Memory
+from poterie.store import DONE, WORKING, Store
+
+TOKEN = "secret-token"
+
+
+class StubAgent:
+    """モデルを呼ばず、決まった答えを保存して完了にする。"""
+
+    def __init__(self, store):
+        self._store = store
+        self.states_at_start = []
+
+    def run(self, chat_id):
+        self.states_at_start.append(self._store.get_chat(chat_id)["state"])
+        self._store.add_message(chat_id, "assistant", "答え")
+        self._store.set_state(chat_id, DONE, "答え")
+
+
+@pytest.fixture
+def store(tmp_path):
+    return Store(tmp_path / "poterie.db")
+
+
+@pytest.fixture
+def memory(tmp_path):
+    return Memory(tmp_path / "memory.md", limit=2200)
+
+
+@pytest.fixture
+def client(store, memory):
+    app = create_app(store, memory, StubAgent(store), TOKEN)
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+def test_request_without_token_is_rejected(store, memory):
+    client = TestClient(create_app(store, memory, StubAgent(store), TOKEN))
+
+    assert client.get("/health").status_code == 401
+    assert client.get("/chats").status_code == 401
+
+
+def test_request_with_wrong_token_is_rejected(store, memory):
+    client = TestClient(create_app(store, memory, StubAgent(store), TOKEN))
+
+    response = client.get("/health", headers={"Authorization": "Bearer wrong"})
+
+    assert response.status_code == 401
+
+
+def test_health(client):
+    assert client.get("/health").json() == {"status": "ok"}
+
+
+def test_create_chat_then_read_answer(client):
+    created = client.post("/chats", json={"message": "こんにちは"})
+
+    assert created.status_code == 200
+    chat = client.get(f"/chats/{created.json()['id']}").json()
+    assert chat["state"] == DONE
+    assert chat["title"] == "こんにちは"
+    assert [(m["role"], m["content"]) for m in chat["messages"]] == [
+        ("user", "こんにちは"),
+        ("assistant", "答え"),
+    ]
+    assert chat["operations"] == []
+
+
+def test_long_first_message_is_shortened_for_title(client):
+    created = client.post("/chats", json={"message": "あ" * 100})
+
+    chat = client.get(f"/chats/{created.json()['id']}").json()
+    assert len(chat["title"]) == 40
+
+
+def test_list_chats(client):
+    first = client.post("/chats", json={"message": "一つ目"}).json()["id"]
+    second = client.post("/chats", json={"message": "二つ目"}).json()["id"]
+
+    chats = client.get("/chats").json()
+
+    assert [c["id"] for c in chats] == [second, first]
+    assert chats[0]["state"] == DONE
+
+
+def test_send_message_to_existing_chat(client):
+    chat_id = client.post("/chats", json={"message": "一言目"}).json()["id"]
+
+    response = client.post(f"/chats/{chat_id}/messages", json={"message": "二言目"})
+
+    assert response.status_code == 200
+    roles = [m["role"] for m in client.get(f"/chats/{chat_id}").json()["messages"]]
+    assert roles == ["user", "assistant", "user", "assistant"]
+
+
+def test_send_message_while_working_is_refused(client, store):
+    chat_id = client.post("/chats", json={"message": "一言目"}).json()["id"]
+    store.set_state(chat_id, WORKING)
+
+    response = client.post(f"/chats/{chat_id}/messages", json={"message": "割り込み"})
+
+    assert response.status_code == 409
+    assert len(store.messages(chat_id)) == 2
+
+
+def test_unknown_chat_is_404(client):
+    assert client.get("/chats/999").status_code == 404
+    assert client.post("/chats/999/messages", json={"message": "やあ"}).status_code == 404
+
+
+def test_empty_message_is_rejected(client):
+    assert client.post("/chats", json={"message": ""}).status_code == 422
+
+
+def test_memory(client, memory):
+    memory.write("好きな色は青")
+
+    assert client.get("/memory").json() == {"text": "好きな色は青", "limit": 2200}
+
+
+def test_chat_is_working_from_creation_until_agent_finishes(store, memory):
+    agent = StubAgent(store)
+    client = TestClient(
+        create_app(store, memory, agent, TOKEN), headers={"Authorization": f"Bearer {TOKEN}"}
+    )
+
+    chat_id = client.post("/chats", json={"message": "一言目"}).json()["id"]
+    client.post(f"/chats/{chat_id}/messages", json={"message": "二言目"})
+
+    assert agent.states_at_start == [WORKING, WORKING]
+
+
+def test_schema_pages_are_not_served(store, memory):
+    client = TestClient(create_app(store, memory, StubAgent(store), TOKEN))
+
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code != 200

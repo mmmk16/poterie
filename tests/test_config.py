@@ -1,0 +1,47 @@
+from pathlib import Path
+
+from poterie import config
+
+
+def test_defaults(tmp_path):
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.data_dir == tmp_path / ".poterie"
+    assert cfg.llm_url == "http://127.0.0.1:9931"
+    assert cfg.memory_limit == 2200
+    assert cfg.max_turns == 20
+    assert cfg.db_path == cfg.data_dir / "poterie.db"
+    assert cfg.memory_path == cfg.data_dir / "memory.md"
+    assert cfg.connection_path == cfg.data_dir / "connection.json"
+
+
+def test_config_file_overrides_defaults(tmp_path):
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text('llm_url = "http://127.0.0.1:1234"\n')
+
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.llm_url == "http://127.0.0.1:1234"
+
+
+def test_env_overrides_config_file(tmp_path):
+    custom = tmp_path / "elsewhere"
+    custom.mkdir()
+    (custom / "config.toml").write_text('llm_url = "http://127.0.0.1:1234"\n')
+    env = {"POTERIE_HOME": str(custom), "POTERIE_LLM_URL": "http://127.0.0.1:5678"}
+
+    cfg = config.load(env=env, home=Path("/unused"))
+
+    assert cfg.data_dir == custom
+    assert cfg.llm_url == "http://127.0.0.1:5678"
+
+
+def test_limits_can_be_set_in_config_file(tmp_path):
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text("memory_limit = 500\nmax_turns = 5\n")
+
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert (cfg.memory_limit, cfg.max_turns) == (500, 5)
