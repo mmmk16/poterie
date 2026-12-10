@@ -189,3 +189,15 @@ def test_toolbox_blocked_lists_hosts(config, core, capsys):
 
     assert code == 0
     assert out.strip().splitlines()[-2:] == ["example.com", "www.python.org"]
+
+
+def test_serve_passes_the_stdin_option_to_the_server(config, capsys, monkeypatch):
+    served = []
+    monkeypatch.setattr(
+        "poterie.server.serve", lambda config, stop_on_stdin_close: served.append(stop_on_stdin_close)
+    )
+
+    cli.main(["core", "serve", "--stop-on-stdin-close"], config=config)
+    cli.main(["core", "serve"], config=config)
+
+    assert served == [True, False]

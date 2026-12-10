@@ -4,6 +4,8 @@ import os
 import secrets
 import signal
 import socket
+import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -114,8 +116,19 @@ def _start_executor(config: Config, sandbox: Sandbox) -> Executor:
         return Unavailable(f"ツール用コンテナを起動できなかった。{error}")
 
 
-def serve(config: Config) -> NoReturn:
-    """コアを起動し、終了の合図（Ctrl+C か SIGTERM）まで待ち受ける。片付けたらプロセスを終える。"""
+def _stop_when_stdin_closes() -> None:
+    """標準入力が閉じるまで読み、閉じたら自分に終了の合図を送る。"""
+    while sys.stdin.buffer.read(4096):
+        pass
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+def serve(config: Config, stop_on_stdin_close: bool = False) -> NoReturn:
+    """コアを起動し、終了の合図（Ctrl+C か SIGTERM）まで待ち受ける。片付けたらプロセスを終える。
+
+    stop_on_stdin_close を真にすると、標準入力が閉じたことも終了の合図にする。
+    アプリは標準入力を握って起動するので、アプリが異常終了してもコアが取り残されない。
+    """
     stop_requested = False
     web: uvicorn.Server | None = None
 
@@ -130,6 +143,8 @@ def serve(config: Config) -> NoReturn:
     # 既定のままだとそこでプロセスが即死し、片付けが走らない。
     for stop_signal in STOP_SIGNALS:
         signal.signal(stop_signal, request_stop)
+    if stop_on_stdin_close:
+        threading.Thread(target=_stop_when_stdin_closes, daemon=True).start()
     core = None
     try:
         core = start(config)

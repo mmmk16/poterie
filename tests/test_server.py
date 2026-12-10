@@ -99,6 +99,29 @@ def test_serve_cleans_up_when_told_to_stop(tmp_path, stop_signal):
         process.kill()
 
 
+def test_serve_cleans_up_when_stdin_closes(tmp_path):
+    """親（アプリ）がいなくなると標準入力が閉じる。それを合図に片付けて終わる。"""
+    home = tmp_path / ".poterie"
+    code = "from poterie import config, server; server.serve(config.load(), stop_on_stdin_close=True)"
+    process = subprocess.Popen(
+        [sys.executable, "-c", code],
+        env=os.environ | {"POTERIE_HOME": str(home)},
+        stdin=subprocess.PIPE,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while connection.read(home / "connection.json") is None:
+            assert time.monotonic() < deadline, "コアが起動しなかった"
+            time.sleep(0.05)
+
+        process.stdin.close()
+
+        assert process.wait(timeout=10) == 0
+        assert not (home / "connection.json").exists()
+    finally:
+        process.kill()
+
+
 @pytest.fixture
 def stuck_llm():
     """要求を受けたまま返事をしない推論サーバ。URL と、要求が届いた合図を返す。"""

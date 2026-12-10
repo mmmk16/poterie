@@ -1,0 +1,80 @@
+import { expect, test } from "vitest";
+import { CoreClient, CoreError, CoreUnavailable } from "../src/core/client";
+
+interface Call {
+  url: string;
+  init: RequestInit;
+}
+
+/** 決まった応答を返し、呼ばれ方を覚える偽の fetch。 */
+function fakeFetch(status: number, body: unknown) {
+  const calls: Call[] = [];
+  const fetcher = async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return new Response(JSON.stringify(body), { status });
+  };
+  return { calls, fetcher };
+}
+
+const connected = () => ({ port: 4321, token: "secret" });
+
+test("一覧は接続先にトークンを付けて取りに行く", async () => {
+  const { calls, fetcher } = fakeFetch(200, [{ id: 1 }]);
+
+  const chats = await new CoreClient(connected, fetcher).listChats();
+
+  expect(chats).toEqual([{ id: 1 }]);
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/chats");
+  expect(new Headers(calls[0].init.headers).get("Authorization")).toBe("Bearer secret");
+});
+
+test("新しいチャットは発言を JSON で送り、番号を返す", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: 7 });
+
+  const id = await new CoreClient(connected, fetcher).createChat("こんにちは");
+
+  expect(id).toBe(7);
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/chats");
+  expect(calls[0].init.method).toBe("POST");
+  expect(JSON.parse(String(calls[0].init.body))).toEqual({ message: "こんにちは" });
+});
+
+test("既存のチャットへの発言と、中身の取得", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: 3 });
+  const client = new CoreClient(connected, fetcher);
+
+  await client.sendMessage(3, "続き");
+  await client.getChat(3);
+
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/chats/3/messages");
+  expect(calls[1].url).toBe("http://127.0.0.1:4321/chats/3");
+});
+
+test("コアが断ったら、その理由を持つ CoreError", async () => {
+  const { fetcher } = fakeFetch(409, { detail: "まだ作業中。" });
+
+  const sending = new CoreClient(connected, fetcher).sendMessage(3, "続き");
+
+  await expect(sending).rejects.toThrow(CoreError);
+  await expect(sending).rejects.toThrow("まだ作業中。");
+});
+
+test("接続ファイルがなければ CoreUnavailable", async () => {
+  const { fetcher } = fakeFetch(200, []);
+
+  await expect(new CoreClient(() => null, fetcher).listChats()).rejects.toThrow(CoreUnavailable);
+});
+
+test("繋がらなければ CoreUnavailable", async () => {
+  const refuse = async () => {
+    throw new TypeError("fetch failed");
+  };
+
+  await expect(new CoreClient(connected, refuse).listChats()).rejects.toThrow(CoreUnavailable);
+});
+
+test("isHealthy は、繋がれば真、繋がらなければ偽", async () => {
+  expect(await new CoreClient(connected, fakeFetch(200, { status: "ok" }).fetcher).isHealthy()).toBe(true);
+  expect(await new CoreClient(connected, fakeFetch(401, {}).fetcher).isHealthy()).toBe(false);
+  expect(await new CoreClient(() => null, fakeFetch(200, {}).fetcher).isHealthy()).toBe(false);
+});

@@ -1,0 +1,51 @@
+import { expect, test } from "vitest";
+import type { Chat, ChatState } from "../src/core/types";
+import { finishedChats, shouldNotify, workingCount } from "../src/core/watcher";
+
+const chat = (id: number, state: ChatState, updated_at = "t0"): Chat => ({
+  id,
+  title: `チャット${id}`,
+  state,
+  note: "",
+  updated_at,
+});
+
+test("作業中から別の状態に変わったチャットを返す", () => {
+  const before = [chat(1, "working"), chat(2, "working"), chat(3, "done")];
+  const after = [chat(1, "done", "t1"), chat(2, "working"), chat(3, "done")];
+
+  expect(finishedChats(before, after).map((c) => c.id)).toEqual([1]);
+});
+
+test("同じ秒のうちに終わっても拾う", () => {
+  expect(finishedChats([chat(1, "working", "t0")], [chat(1, "done", "t0")])).toHaveLength(1);
+});
+
+test("失敗と中断も、人間の番なので返す", () => {
+  const before = [chat(1, "working"), chat(2, "working")];
+  const after = [chat(1, "failed", "t1"), chat(2, "interrupted", "t1")];
+
+  expect(finishedChats(before, after).map((c) => c.id)).toEqual([1, 2]);
+});
+
+test("最初の 1 回は、比べる相手がないので何も返さない", () => {
+  expect(finishedChats(null, [chat(1, "done")])).toEqual([]);
+});
+
+test("見ていない間に始まって終わったチャットも返す", () => {
+  const brandNew = finishedChats([chat(1, "done")], [chat(1, "done"), chat(2, "done", "t1")]);
+  const repliedAgain = finishedChats([chat(1, "done", "t0")], [chat(1, "done", "t1")]);
+
+  expect(brandNew.map((c) => c.id)).toEqual([2]);
+  expect(repliedAgain.map((c) => c.id)).toEqual([1]);
+});
+
+test("前面でそのチャットを開いているときだけ、通知しない", () => {
+  expect(shouldNotify(chat(1, "done"), { focused: true, openChatId: 1 })).toBe(false);
+  expect(shouldNotify(chat(1, "done"), { focused: true, openChatId: 2 })).toBe(true);
+  expect(shouldNotify(chat(1, "done"), { focused: false, openChatId: 1 })).toBe(true);
+});
+
+test("作業中の数を数える", () => {
+  expect(workingCount([chat(1, "working"), chat(2, "done"), chat(3, "working")])).toBe(2);
+});

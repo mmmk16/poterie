@@ -41,7 +41,13 @@ def _parser() -> argparse.ArgumentParser:
     groups = parser.add_subparsers(required=True, metavar="{core,chat,memory,toolbox}")
 
     core = groups.add_parser("core", help="コアの起動と状態").add_subparsers(required=True)
-    core.add_parser("serve", help="コアを起動する").set_defaults(run=_core_serve)
+    serve = core.add_parser("serve", help="コアを起動する")
+    serve.add_argument(
+        "--stop-on-stdin-close",
+        action="store_true",
+        help="標準入力が閉じたら止まる（アプリから起動するとき用）",
+    )
+    serve.set_defaults(run=_core_serve)
     core.add_parser("status", help="コアが動いているか確かめる").set_defaults(run=_core_status)
 
     chat = groups.add_parser("chat", help="チャット").add_subparsers(required=True)
@@ -87,7 +93,7 @@ def _core_serve(args, config, transport) -> int:
         _request(config, transport, "GET", "/health")
     except CoreNotRunning:
         print("コアを起動します。止めるには Ctrl+C。", flush=True)
-        server.serve(config)  # 終了の合図まで戻らず、片付けたらプロセスごと終わる
+        server.serve(config, stop_on_stdin_close=args.stop_on_stdin_close)  # 終了の合図まで戻らず、片付けたらプロセスごと終わる
     print("コアはすでに動いています。")
     return 1
 
