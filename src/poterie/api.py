@@ -1,11 +1,10 @@
 """コアの HTTP API。アプリと CLI はここだけを通してコアと話す。"""
 
-import secrets
-
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from poterie.agent import Agent
+from poterie.auth import bearer_guard
 from poterie.memory import Memory
 from poterie.store import WORKING, Store
 
@@ -18,13 +17,13 @@ class MessageIn(BaseModel):
     message: str = Field(min_length=1)
 
 
-def create_app(store: Store, memory: Memory, agent: Agent, token: str) -> FastAPI:
-    """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。"""
+def create_app(
+    store: Store, memory: Memory, agent: Agent, token: str, toolbox_note: str = ""
+) -> FastAPI:
+    """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
-    def check_token(authorization: str | None = Header(default=None)) -> None:
-        expected = f"Bearer {token}".encode()
-        if not secrets.compare_digest((authorization or "").encode(), expected):
-            raise HTTPException(status_code=401, detail="トークンが違う。")
+    toolbox_note は、コンテナのツールが使えない理由。使えるなら空。
+    """
 
     def existing_chat(chat_id: int) -> dict:
         chat = store.get_chat(chat_id)
@@ -40,7 +39,7 @@ def create_app(store: Store, memory: Memory, agent: Agent, token: str) -> FastAP
     # 仕様のページはトークンの確認を通らないので、出さない。
     app = FastAPI(
         title="poterie",
-        dependencies=[Depends(check_token)],
+        dependencies=[Depends(bearer_guard(token))],
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -79,5 +78,9 @@ def create_app(store: Store, memory: Memory, agent: Agent, token: str) -> FastAP
     @app.get("/memory")
     def get_memory() -> dict:
         return {"text": memory.read(), "limit": memory.limit}
+
+    @app.get("/toolbox")
+    def get_toolbox() -> dict:
+        return {"available": not toolbox_note, "note": toolbox_note}
 
     return app

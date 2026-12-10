@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import signal
 import stat
 import subprocess
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from poterie import connection, server
 from poterie.config import Config
+from poterie.sandbox import DockerError
 from poterie.store import DONE, INTERRUPTED, WORKING, Store
 
 
@@ -154,3 +156,125 @@ def test_stop_interrupts_working_chats_and_removes_connection_file(config):
 
     assert store.get_chat(chat_id)["state"] == INTERRUPTED
     assert not config.connection_path.exists()
+
+
+class Unreachable:
+    """立ったはずのコンテナ。頼むと必ず失敗する。"""
+
+    def run(self, argv, stdin=None, cwd=None, timeout=60):
+        raise RuntimeError("使われないはず")
+
+
+class FakeSandbox:
+    """コンテナを立てたことにする。error を渡すと、起動に失敗する。"""
+
+    def __init__(self, error=None):
+        self._error = error
+        self.calls = []
+
+    def start(self):
+        self.calls.append("start")
+        if self._error:
+            raise self._error
+        return Unreachable()
+
+    def stop(self):
+        self.calls.append("stop")
+
+
+def test_without_folders_no_container_is_started(config):
+    box = FakeSandbox()
+
+    core = server.start(config, sandbox=box)
+    core.stop()
+
+    assert box.calls == []
+    assert "folders" in core.toolbox_note
+
+
+def test_with_folders_container_is_started_and_removed(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+    box = FakeSandbox()
+
+    core = server.start(config, sandbox=box)
+    assert box.calls == ["start"]
+    assert core.toolbox_note == ""
+
+    core.stop()
+    assert box.calls == ["start", "stop"]
+
+
+def test_core_starts_even_when_container_cannot_start(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+    box = FakeSandbox(error=DockerError("Docker が動いていない"))
+
+    core = server.start(config, sandbox=box)
+    try:
+        assert "Docker が動いていない" in core.toolbox_note
+        target = connection.read(config.connection_path)
+        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert client.get("/toolbox").json() == {"available": False, "note": core.toolbox_note}
+    finally:
+        core.stop()
+
+
+def test_missing_folder_is_reported_without_starting_a_container(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path / "nothing",))
+    box = FakeSandbox()
+
+    core = server.start(config, sandbox=box)
+    core.stop()
+
+    assert box.calls == []
+    assert "nothing" in core.toolbox_note
+
+
+@pytest.mark.parametrize("folder", ["relative/path", "/work/with:colon"])
+def test_unusable_folder_path_is_reported(tmp_path, folder):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(Path(folder),))
+    box = FakeSandbox()
+
+    core = server.start(config, sandbox=box)
+    core.stop()
+
+    assert box.calls == []
+    assert folder in core.toolbox_note
+
+
+def test_unexpected_container_error_still_lets_the_core_start(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+
+    core = server.start(config, sandbox=FakeSandbox(error=IndexError("想定外")))
+    core.stop()
+
+    assert "想定外" in core.toolbox_note
+
+
+def test_container_is_removed_when_startup_fails_after_it_started(tmp_path, monkeypatch):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+    box = FakeSandbox()
+
+    def fail(*args, **kwargs):
+        raise OSError("書けない")
+
+    monkeypatch.setattr(connection, "write", fail)
+
+    with pytest.raises(OSError):
+        server.start(config, sandbox=box)
+
+    assert box.calls == ["start", "stop"]
+
+
+def test_after_stop_the_agent_no_longer_overwrites_interrupted(tmp_path):
+    """片付けでコンテナを消している間に、残ったスレッドが状態を書き換えないこと。"""
+    config = Config(data_dir=tmp_path / ".poterie")
+    core = server.start(config)
+    store = Store(config.db_path)
+    chat_id = store.create_chat("作業中に終了")
+    store.add_message(chat_id, "user", "依頼")
+    store.set_state(chat_id, WORKING)
+
+    core.stop()
+    core.agent.run(chat_id)
+
+    assert store.get_chat(chat_id)["state"] == INTERRUPTED

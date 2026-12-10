@@ -1,10 +1,12 @@
 """エージェントループ。モデルに尋ね、ツールを実行し、答えが出るまで繰り返す。"""
 
 import json
+import threading
+from collections.abc import Sequence
 
 from poterie.llm import LLM, ToolCall
 from poterie.memory import Memory
-from poterie.store import DONE, FAILED, WORKING, Store
+from poterie.store import DONE, FAILED, INTERRUPTED, WORKING, Store
 from poterie.tools import Tools
 
 SYSTEM_PROMPT = """\
@@ -17,7 +19,20 @@ SYSTEM_PROMPT = """\
 # memory.md
 
 {memory}
+
+# 使えるフォルダ
+
+{folders}
 """
+
+FOLDERS_GUIDE = """\
+shell、read_file、write_file は、隔離されたコンテナの中で実行されます。
+触れるのは下のフォルダだけで、外のネットワークには繋がりません。
+コマンドは先頭のフォルダで実行されます。
+
+{folders}"""
+
+NO_FOLDERS = "フォルダは設定されていないので、shell、read_file、write_file は使えません。"
 
 NOTE_LENGTH = 80
 INTERRUPTED_RESULT = "中断されたため、このツールは実行されなかった。"
@@ -26,24 +41,45 @@ INTERRUPTED_RESULT = "中断されたため、このツールは実行されな�
 class Agent:
     """1 つのチャットを、答えが出るか上限に達するまで進める。"""
 
-    def __init__(self, store: Store, memory: Memory, llm: LLM, tools: Tools, max_turns: int):
+    def __init__(
+        self,
+        store: Store,
+        memory: Memory,
+        llm: LLM,
+        tools: Tools,
+        max_turns: int,
+        folders: Sequence[str] = (),
+    ):
+        self._folders = folders
+        self._stopping = threading.Event()
         self._store = store
         self._memory = memory
         self._llm = llm
         self._tools = tools
         self._max_turns = max_turns
 
+    def request_stop(self) -> None:
+        """コアの終了が始まったことを伝える。以後、どのチャットも「中断」で終える。"""
+        self._stopping.set()
+
     def run(self, chat_id: int) -> None:
         """チャットの続きを進める。結果は状態と発言として保存する。"""
-        self._store.set_state(chat_id, WORKING)
+        if not self._stopping.is_set():
+            self._store.set_state(chat_id, WORKING)
         try:
             state, note = self._loop(chat_id)
         except Exception as error:  # 失敗の理由を人間が読めるように、状態に残す
             state, note = FAILED, str(error)
+        if self._stopping.is_set():
+            # 終了の片付けで実行先が消えると、ツールは失敗して先へ進んでしまう。
+            # その結果で「中断」を上書きしない。
+            state, note = INTERRUPTED, ""
         self._store.set_state(chat_id, state, note)
 
     def _loop(self, chat_id: int) -> tuple[str, str]:
         for _ in range(self._max_turns):
+            if self._stopping.is_set():
+                return INTERRUPTED, ""
             reply = self._llm.complete(self._messages(chat_id), self._tools.definitions())
             if not reply.tool_calls:
                 self._store.add_message(chat_id, "assistant", reply.content)
@@ -62,8 +98,11 @@ class Agent:
 
     def _messages(self, chat_id: int) -> list[dict]:
         """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。"""
+        folders = "\n".join(f"- {folder}" for folder in self._folders)
         system = SYSTEM_PROMPT.format(
-            limit=self._memory.limit, memory=self._memory.read() or "（まだ何も書かれていない）"
+            limit=self._memory.limit,
+            memory=self._memory.read() or "（まだ何も書かれていない）",
+            folders=FOLDERS_GUIDE.format(folders=folders) if folders else NO_FOLDERS,
         )
         history = [_to_wire(message) for message in self._store.messages(chat_id)]
         return [{"role": "system", "content": system}] + _fill_missing_results(history)

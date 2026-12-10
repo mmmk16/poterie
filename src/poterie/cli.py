@@ -1,15 +1,17 @@
 """CLI。接続情報ファイルを読み、HTTP でコアと話す薄い入口。"""
 
 import argparse
+from pathlib import Path
 
 import httpx
 
 from poterie import config as config_module
-from poterie import connection, server
+from poterie import connection, sandbox, server
 from poterie.config import Config
 
 STATE_LABELS = {"working": "作業中", "done": "完了", "interrupted": "中断", "failed": "失敗"}
 ROLE_LABELS = {"user": "あなた", "assistant": "poterie"}
+PROJECT_ROOT = Path(__file__).resolve().parents[2]  # Dockerfile のある場所
 NOT_RUNNING = "コアが動いていません。`poterie core serve` で起動してください。"
 
 
@@ -36,7 +38,7 @@ def main(
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="poterie", description="ローカル LLM のハーネス")
-    groups = parser.add_subparsers(required=True, metavar="{core,chat,memory}")
+    groups = parser.add_subparsers(required=True, metavar="{core,chat,memory,toolbox}")
 
     core = groups.add_parser("core", help="コアの起動と状態").add_subparsers(required=True)
     core.add_parser("serve", help="コアを起動する").set_defaults(run=_core_serve)
@@ -57,6 +59,10 @@ def _parser() -> argparse.ArgumentParser:
 
     memory = groups.add_parser("memory", help="memory.md").add_subparsers(required=True)
     memory.add_parser("show", help="memory.md の中身を見る").set_defaults(run=_memory_show)
+
+    box = groups.add_parser("toolbox", help="ツール用コンテナ").add_subparsers(required=True)
+    box.add_parser("build", help="ツール用のイメージを作る").set_defaults(run=_toolbox_build)
+    box.add_parser("status", help="ツールが使えるか確かめる").set_defaults(run=_toolbox_status)
     return parser
 
 
@@ -133,4 +139,23 @@ def _memory_show(args, config, transport) -> int:
     print(memory["text"])
     print()
     print(f"（{len(memory['text'])}/{memory['limit']} 文字）")
+    return 0
+
+
+def _toolbox_build(args, config, transport) -> int:
+    try:
+        sandbox.build(PROJECT_ROOT)
+    except sandbox.DockerError as error:
+        print(error)
+        return 1
+    print("イメージを作りました。コアを起動し直すと使えます。")
+    return 0
+
+
+def _toolbox_status(args, config, transport) -> int:
+    status = _request(config, transport, "GET", "/toolbox")
+    if status["available"]:
+        print("コンテナのツールは使えます。")
+    else:
+        print(f"コンテナのツールは使えません。{status['note']}")
     return 0

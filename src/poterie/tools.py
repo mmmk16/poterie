@@ -3,7 +3,11 @@
 import difflib
 from dataclasses import dataclass
 
+from poterie.executor import Executor, ExecutorUnavailable, ExecResult
 from poterie.memory import Memory, MemoryTooLarge
+
+# パスは引数（$1）として渡す。モデルが渡した文字列から、シェルの文を組み立てない。
+WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
 
 
 @dataclass(frozen=True)
@@ -19,49 +23,86 @@ def _failure(reason: str) -> ToolResult:
     return ToolResult(ok=False, output=reason, log=reason)
 
 
-class Tools:
-    """エージェントが使えるツールの一覧。"""
+def _definition(name: str, description: str, parameters: dict[str, str]) -> dict:
+    """OpenAI 互換のツール定義を作る。引数はすべて必須の文字列。"""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    key: {"type": "string", "description": text} for key, text in parameters.items()
+                },
+                "required": list(parameters),
+            },
+        },
+    }
 
-    def __init__(self, memory: Memory):
+
+class Tools:
+    """エージェントが使えるツールの一覧。コマンドとファイル操作は executor の中で行う。"""
+
+    def __init__(
+        self,
+        memory: Memory,
+        executor: Executor,
+        cwd: str | None = None,
+        timeout: float = 60,
+        output_limit: int = 20000,
+    ):
         self._memory = memory
-        self._handlers = {"memory_update": self._memory_update}
+        self._executor = executor
+        self._cwd = cwd
+        self._timeout = timeout
+        self._output_limit = output_limit
+        self._handlers = {
+            "memory_update": (self._memory_update, ["text"]),
+            "shell": (self._shell, ["command"]),
+            "read_file": (self._read_file, ["path"]),
+            "write_file": (self._write_file, ["path", "content"]),
+        }
 
     def definitions(self) -> list[dict]:
         """OpenAI 互換の形式でツール定義を返す。"""
         return [
-            {
-                "type": "function",
-                "function": {
-                    "name": "memory_update",
-                    "description": (
-                        "memory.md の全文を書き換える。会話をまたいで覚えておくことだけを書く。"
-                        f"上限は {self._memory.limit} 文字。今の内容に足す場合も、全文を渡すこと。"
-                    ),
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "text": {"type": "string", "description": "memory.md の新しい全文"}
-                        },
-                        "required": ["text"],
-                    },
-                },
-            }
+            _definition(
+                "memory_update",
+                "memory.md の全文を書き換える。会話をまたいで覚えておくことだけを書く。"
+                f"上限は {self._memory.limit} 文字。今の内容に足す場合も、全文を渡すこと。",
+                {"text": "memory.md の新しい全文"},
+            ),
+            _definition(
+                "shell",
+                "隔離されたコンテナの中で、シェルのコマンドを 1 つ実行する。"
+                f"制限時間は {self._timeout} 秒。外のネットワークには繋がらない。",
+                {"command": "sh -c に渡すコマンド"},
+            ),
+            _definition("read_file", "ファイルの中身を読む。", {"path": "読むファイルのパス"}),
+            _definition(
+                "write_file",
+                "ファイルを作るか、全文を書き換える。途中のフォルダがなければ作る。",
+                {"path": "書くファイルのパス", "content": "ファイルの新しい全文"},
+            ),
         ]
 
     def call(self, name: str, arguments: dict) -> ToolResult:
         """ツールを実行する。失敗は例外にせず、結果としてモデルに返す。"""
-        handler = self._handlers.get(name)
-        if handler is None:
+        if name not in self._handlers:
             return _failure(f"{name} というツールはない。")
+        handler, required = self._handlers[name]
+        for key in required:
+            if not isinstance(arguments.get(key), str):
+                return _failure(f"引数 {key}（文字列）が必要。")
         try:
-            return handler(arguments)
+            return handler(**{key: arguments[key] for key in required})
+        except ExecutorUnavailable as error:
+            return _failure(f"実行できない：{error}")
         except Exception as error:  # 記録と会話の並びを保つため、想定外の失敗も結果として返す
             return _failure(f"{name} の実行に失敗した：{error}")
 
-    def _memory_update(self, arguments: dict) -> ToolResult:
-        text = arguments.get("text")
-        if not isinstance(text, str):
-            return _failure("引数 text（文字列）が必要。")
+    def _memory_update(self, text: str) -> ToolResult:
         before = self._memory.read()
         try:
             self._memory.write(text)
@@ -75,3 +116,49 @@ class Tools:
             output=f"memory.md を更新した（{len(text)}/{self._memory.limit} 文字）。",
             log="\n".join(diff),
         )
+
+    def _shell(self, command: str) -> ToolResult:
+        result = self._run(["sh", "-c", command])
+        output = self._describe(result)
+        return ToolResult(ok=_succeeded(result), output=output, log=f"$ {command}\n{output}")
+
+    def _read_file(self, path: str) -> ToolResult:
+        result = self._run(["cat", "--", path])
+        if not _succeeded(result):
+            return _failure(self._describe(result))
+        return ToolResult(ok=True, output=self._shorten(result.stdout), log=f"{path} を読んだ。")
+
+    def _write_file(self, path: str, content: str) -> ToolResult:
+        result = self._run(["sh", "-c", WRITE_SCRIPT, "sh", path], stdin=content)
+        if not _succeeded(result):
+            return _failure(self._describe(result))
+        message = f"{path} に書いた（{len(content)} 文字）。"
+        return ToolResult(ok=True, output=message, log=message)
+
+    def _run(self, argv: list[str], stdin: str | None = None) -> ExecResult:
+        return self._executor.run(argv, stdin=stdin, cwd=self._cwd, timeout=self._timeout)
+
+    def _describe(self, result: ExecResult) -> str:
+        """実行結果を、モデルと人間が読める文章にまとめる。"""
+        lines = []
+        if result.timed_out:
+            lines.append(f"制限時間（{self._timeout} 秒）を超えたので止めた。")
+        else:
+            lines.append(f"終了コード: {result.exit_code}")
+        if result.stdout:
+            lines += ["標準出力:", self._shorten(result.stdout)]
+        if result.stderr:
+            lines += ["標準エラー:", self._shorten(result.stderr)]
+        return "\n".join(lines)
+
+    def _shorten(self, text: str) -> str:
+        """長すぎる出力は中ほどを省く。先頭と末尾に手がかりが多いため。"""
+        if len(text) <= self._output_limit:
+            return text
+        half = max(self._output_limit // 2, 1)
+        omitted = len(text) - half * 2
+        return f"{text[:half]}\n…（{omitted} 文字を省いた）…\n{text[-half:]}"
+
+
+def _succeeded(result: ExecResult) -> bool:
+    return result.exit_code == 0 and not result.timed_out

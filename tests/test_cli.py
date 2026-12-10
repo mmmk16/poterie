@@ -46,6 +46,7 @@ def core(config):
             ("GET", "/chats/3"): CHAT,
             ("POST", "/chats/3/messages"): {"id": 3},
             ("GET", "/memory"): {"text": "好きな色は青", "limit": 2200},
+            ("GET", "/toolbox"): {"available": False, "note": "Docker が動いていない"},
         }
         body = routes.get((request.method, request.url.path))
         if body is None:
@@ -152,3 +153,31 @@ def test_serve_refuses_when_core_is_already_running(config, core, capsys):
 
     assert code == 1
     assert "すでに動いています" in out
+
+
+def test_toolbox_status_shows_why_tools_are_unavailable(config, core, capsys):
+    _, out = run(["toolbox", "status"], config, core[0], capsys)
+
+    assert "使えません" in out and "Docker が動いていない" in out
+
+
+def test_toolbox_build_builds_from_the_project_root(config, capsys, monkeypatch):
+    built = []
+    monkeypatch.setattr(cli.sandbox, "build", lambda context: built.append(context))
+
+    code, _ = run(["toolbox", "build"], config, None, capsys)
+
+    assert code == 0
+    assert (built[0] / "pyproject.toml").exists() and (built[0] / "Dockerfile").exists()
+
+
+def test_toolbox_build_failure_is_reported(config, capsys, monkeypatch):
+    def fail(context):
+        raise cli.sandbox.DockerError("docker コマンドが見つからない")
+
+    monkeypatch.setattr(cli.sandbox, "build", fail)
+
+    code, out = run(["toolbox", "build"], config, None, capsys)
+
+    assert code == 1
+    assert "docker コマンドが見つからない" in out

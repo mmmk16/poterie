@@ -45,3 +45,34 @@ def test_limits_can_be_set_in_config_file(tmp_path):
     cfg = config.load(env={}, home=tmp_path)
 
     assert (cfg.memory_limit, cfg.max_turns) == (500, 5)
+
+
+def test_tool_settings_have_defaults(tmp_path):
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.folders == ()
+    assert cfg.exec_timeout == 60
+    assert cfg.output_limit == 20000
+
+
+def test_folders_and_tool_limits_come_from_config_file(tmp_path):
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text(
+        'folders = ["/work/a", "/work/b"]\nexec_timeout = 5\noutput_limit = 100\n'
+    )
+
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.folders == (Path("/work/a"), Path("/work/b"))
+    assert (cfg.exec_timeout, cfg.output_limit) == (5, 100)
+
+
+def test_home_in_folders_is_expanded(tmp_path):
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text('folders = ["~/work/a"]\n')
+
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.folders == (Path.home() / "work" / "a",)

@@ -1,9 +1,10 @@
 import pytest
 
 from poterie.agent import Agent
+from poterie.executor import Unavailable
 from poterie.llm import Reply, ToolCall
 from poterie.memory import Memory
-from poterie.store import DONE, FAILED, Store
+from poterie.store import DONE, FAILED, INTERRUPTED, Store
 from poterie.tools import Tools
 
 
@@ -42,7 +43,7 @@ def start(store, memory, llm, text="こんにちは", max_turns=20):
     """依頼を 1 つ持つチャットを作り、エージェントを最後まで回す。"""
     chat_id = store.create_chat(text)
     store.add_message(chat_id, "user", text)
-    Agent(store, memory, llm, Tools(memory), max_turns=max_turns).run(chat_id)
+    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=max_turns).run(chat_id)
     return chat_id
 
 
@@ -148,7 +149,7 @@ def test_tool_call_left_without_result_is_patched_on_resume(store, memory):
     store.add_message(chat_id, "user", "もう一度")
     llm = FakeLLM(Reply("はい"))
 
-    Agent(store, memory, llm, Tools(memory), max_turns=20).run(chat_id)
+    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20).run(chat_id)
 
     sent = llm.requests[0][1:]
     assert [(m["role"], m.get("tool_call_id")) for m in sent] == [
@@ -167,3 +168,56 @@ def test_empty_tool_call_id_is_kept(store, memory):
     start(store, memory, llm)
 
     assert llm.requests[1][-1]["tool_call_id"] == ""
+
+
+def test_system_prompt_lists_the_folders(store, memory):
+    llm = FakeLLM(Reply("はい"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+
+    Agent(store, memory, llm, tools, max_turns=20, folders=("/work/a", "/work/b")).run(chat_id)
+
+    system = llm.requests[0][0]["content"]
+    assert "/work/a" in system and "/work/b" in system
+
+
+def test_system_prompt_says_when_no_folder_is_set(store, memory):
+    llm = FakeLLM(Reply("はい"))
+
+    start(store, memory, llm)
+
+    assert "フォルダは設定されていない" in llm.requests[0][0]["content"]
+
+
+def test_stop_request_during_a_tool_call_leaves_the_chat_interrupted(store, memory):
+    llm = FakeLLM(update_memory("青"), Reply("ここまで来てはいけない"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "覚えて")
+    tools = Tools(memory, Unavailable("実行先なし"))
+    agent = Agent(store, memory, llm, tools, max_turns=20)
+    original = tools.call
+
+    def call_then_stop(name, arguments):
+        agent.request_stop()  # ツールの実行中に、コアの終了が始まった
+        return original(name, arguments)
+
+    tools.call = call_then_stop
+
+    agent.run(chat_id)
+
+    assert store.get_chat(chat_id)["state"] == INTERRUPTED
+    assert len(llm.requests) == 1
+
+
+def test_run_after_stop_request_does_nothing_but_mark_interrupted(store, memory):
+    llm = FakeLLM(Reply("呼ばれない"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    agent = Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20)
+
+    agent.request_stop()
+    agent.run(chat_id)
+
+    assert store.get_chat(chat_id)["state"] == INTERRUPTED
+    assert llm.requests == []

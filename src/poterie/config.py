@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_LLM_URL = "http://127.0.0.1:9931"
+SIMPLE_KEYS = ("llm_url", "memory_limit", "max_turns", "exec_timeout", "output_limit")
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,9 @@ class Config:
     llm_url: str = DEFAULT_LLM_URL
     memory_limit: int = 2200
     max_turns: int = 20
+    folders: tuple[Path, ...] = ()
+    exec_timeout: int = 60
+    output_limit: int = 20000
 
     @property
     def db_path(self) -> Path:
@@ -36,7 +40,9 @@ def load(env: Mapping[str, str] = os.environ, home: Path | None = None) -> Confi
     data_dir = Path(env.get("POTERIE_HOME") or (home or Path.home()) / ".poterie")
     config_file = data_dir / "config.toml"
     values = tomllib.loads(config_file.read_text()) if config_file.exists() else {}
-    known = {key: values[key] for key in ("llm_url", "memory_limit", "max_turns") if key in values}
+    known = {key: values[key] for key in SIMPLE_KEYS if key in values}
+    if "folders" in values:
+        known["folders"] = tuple(Path(folder).expanduser() for folder in values["folders"])
     if env.get("POTERIE_LLM_URL"):
         known["llm_url"] = env["POTERIE_LLM_URL"]
     return Config(data_dir=data_dir, **known)

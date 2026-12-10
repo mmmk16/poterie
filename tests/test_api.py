@@ -139,3 +139,14 @@ def test_schema_pages_are_not_served(store, memory):
 
     for path in ("/docs", "/redoc", "/openapi.json"):
         assert client.get(path).status_code != 200
+
+
+def test_toolbox_status(store, memory):
+    app = create_app(store, memory, StubAgent(store), TOKEN, toolbox_note="Docker が動いていない")
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+
+    assert client.get("/toolbox").json() == {"available": False, "note": "Docker が動いていない"}
+
+
+def test_toolbox_is_available_when_there_is_no_note(client):
+    assert client.get("/toolbox").json() == {"available": True, "note": ""}
