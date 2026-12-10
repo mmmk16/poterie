@@ -221,3 +221,29 @@ def test_run_after_stop_request_does_nothing_but_mark_interrupted(store, memory)
 
     assert store.get_chat(chat_id)["state"] == INTERRUPTED
     assert llm.requests == []
+
+
+def test_system_prompt_lists_allowed_hosts(store, memory):
+    llm = FakeLLM(Reply("はい"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+
+    Agent(
+        store, memory, llm, tools, max_turns=20, folders=("/work/a",), allowed_hosts=("pypi.org",)
+    ).run(chat_id)
+
+    system = llm.requests[0][0]["content"]
+    assert "pypi.org" in system
+    assert "外のネットワークには繋がりません" not in system
+
+
+def test_system_prompt_says_network_is_closed_without_allowed_hosts(store, memory):
+    llm = FakeLLM(Reply("はい"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+
+    Agent(store, memory, llm, tools, max_turns=20, folders=("/work/a",)).run(chat_id)
+
+    assert "外のネットワークには繋がりません" in llm.requests[0][0]["content"]

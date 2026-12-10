@@ -76,7 +76,7 @@ class Tools:
             _definition(
                 "shell",
                 "隔離されたコンテナの中で、シェルのコマンドを 1 つ実行する。"
-                f"制限時間は {self._timeout} 秒。外のネットワークには繋がらない。",
+                f"制限時間は {self._timeout} 秒。",
                 {"command": "sh -c に渡すコマンド"},
             ),
             _definition("read_file", "ファイルの中身を読む。", {"path": "読むファイルのパス"}),

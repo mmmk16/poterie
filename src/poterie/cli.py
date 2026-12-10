@@ -63,6 +63,7 @@ def _parser() -> argparse.ArgumentParser:
     box = groups.add_parser("toolbox", help="ツール用コンテナ").add_subparsers(required=True)
     box.add_parser("build", help="ツール用のイメージを作る").set_defaults(run=_toolbox_build)
     box.add_parser("status", help="ツールが使えるか確かめる").set_defaults(run=_toolbox_status)
+    box.add_parser("blocked", help="塞がれた宛先を見る").set_defaults(run=_toolbox_blocked)
     return parser
 
 
@@ -158,4 +159,15 @@ def _toolbox_status(args, config, transport) -> int:
         print("コンテナのツールは使えます。")
     else:
         print(f"コンテナのツールは使えません。{status['note']}")
+    return 0
+
+
+def _toolbox_blocked(args, config, transport) -> int:
+    hosts = _request(config, transport, "GET", "/toolbox/blocked")["hosts"]
+    if not hosts:
+        print("塞がれた宛先はありません。")
+        return 0
+    print("コアを起動してから塞がれた宛先（許可するなら config.toml の allowed_hosts に足す）:")
+    for host in hosts:
+        print(host)
     return 0

@@ -76,3 +76,14 @@ def test_home_in_folders_is_expanded(tmp_path):
     cfg = config.load(env={}, home=tmp_path)
 
     assert cfg.folders == (Path.home() / "work" / "a",)
+
+
+def test_allowed_hosts_default_to_none_and_come_from_config_file(tmp_path):
+    assert config.load(env={}, home=tmp_path).allowed_hosts == ()
+    data_dir = tmp_path / ".poterie"
+    data_dir.mkdir()
+    (data_dir / "config.toml").write_text('allowed_hosts = ["pypi.org", ".github.com"]\n')
+
+    cfg = config.load(env={}, home=tmp_path)
+
+    assert cfg.allowed_hosts == ("pypi.org", ".github.com")

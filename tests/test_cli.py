@@ -47,6 +47,7 @@ def core(config):
             ("POST", "/chats/3/messages"): {"id": 3},
             ("GET", "/memory"): {"text": "好きな色は青", "limit": 2200},
             ("GET", "/toolbox"): {"available": False, "note": "Docker が動いていない"},
+            ("GET", "/toolbox/blocked"): {"hosts": ["example.com", "www.python.org"]},
         }
         body = routes.get((request.method, request.url.path))
         if body is None:
@@ -181,3 +182,10 @@ def test_toolbox_build_failure_is_reported(config, capsys, monkeypatch):
 
     assert code == 1
     assert "docker コマンドが見つからない" in out
+
+
+def test_toolbox_blocked_lists_hosts(config, core, capsys):
+    code, out = run(["toolbox", "blocked"], config, core[0], capsys)
+
+    assert code == 0
+    assert out.strip().splitlines()[-2:] == ["example.com", "www.python.org"]

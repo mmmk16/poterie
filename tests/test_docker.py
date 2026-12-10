@@ -6,6 +6,7 @@
 
 import secrets
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -72,3 +73,44 @@ def test_timeout_is_enforced(executor):
     result = executor.run(["sleep", "30"], timeout=1)
 
     assert result.timed_out
+
+
+@pytest.fixture
+def box_with_proxy(folder):
+    box = Sandbox(
+        [folder], secrets.token_urlsafe(16), ["example.com"], folder / "squid.conf"
+    )
+    try:
+        yield box, box.start()
+    finally:
+        box.stop()
+
+
+FETCH = "import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=10)"
+
+
+def test_allowed_host_is_reachable_and_others_are_blocked_and_listed(box_with_proxy):
+    box, executor = box_with_proxy
+
+    allowed = executor.run(["python", "-c", FETCH, "https://example.com"], timeout=20)
+    denied = executor.run(["python", "-c", FETCH, "https://www.python.org"], timeout=20)
+
+    assert allowed.exit_code == 0, allowed.stderr
+    assert denied.exit_code != 0
+    deadline = time.monotonic() + 10  # 記録が docker logs に出るまで、少し遅れることがある
+    while box.blocked() != ["www.python.org"] and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert box.blocked() == ["www.python.org"]
+
+
+def test_direct_connection_is_still_impossible_with_a_proxy(box_with_proxy):
+    _, executor = box_with_proxy
+    direct = (
+        "import urllib.request; "
+        "urllib.request.build_opener(urllib.request.ProxyHandler({}))"
+        ".open('https://example.com', timeout=5)"
+    )
+
+    result = executor.run(["python", "-c", direct], timeout=20)
+
+    assert result.exit_code != 0

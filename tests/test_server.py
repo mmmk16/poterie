@@ -181,6 +181,9 @@ class FakeSandbox:
     def stop(self):
         self.calls.append("stop")
 
+    def blocked(self):
+        return ["blocked.example"]
+
 
 def test_without_folders_no_container_is_started(config):
     box = FakeSandbox()
@@ -278,3 +281,14 @@ def test_after_stop_the_agent_no_longer_overwrites_interrupted(tmp_path):
     core.agent.run(chat_id)
 
     assert store.get_chat(chat_id)["state"] == INTERRUPTED
+
+
+def test_blocked_hosts_come_from_the_started_container(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
+    core = server.start(config, sandbox=FakeSandbox())
+    try:
+        target = connection.read(config.connection_path)
+        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert client.get("/toolbox/blocked").json() == {"hosts": ["blocked.example"]}
+    finally:
+        core.stop()

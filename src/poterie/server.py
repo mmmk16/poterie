@@ -54,7 +54,9 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
     store.interrupt_working()
     memory = Memory(config.memory_path, config.memory_limit)
 
-    sandbox = sandbox or Sandbox(config.folders, secrets.token_urlsafe(32))
+    sandbox = sandbox or Sandbox(
+        config.folders, secrets.token_urlsafe(32), config.allowed_hosts, config.proxy_config_path
+    )
     executor = _start_executor(config, sandbox)
     started = not isinstance(executor, Unavailable)
     note = "" if started else executor.reason
@@ -66,7 +68,9 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
         output_limit=config.output_limit,
     )
     folders = [str(folder) for folder in config.folders] if started else []
-    agent = Agent(store, memory, LLM(config.llm_url), tools, config.max_turns, folders)
+    agent = Agent(
+        store, memory, LLM(config.llm_url), tools, config.max_turns, folders, config.allowed_hosts
+    )
 
     try:
         token = secrets.token_urlsafe(32)
@@ -78,7 +82,14 @@ def start(config: Config, sandbox: Sandbox | None = None) -> Core:
             sandbox.stop()
         raise
     return Core(
-        app=create_app(store, memory, agent, token, toolbox_note=note),
+        app=create_app(
+            store,
+            memory,
+            agent,
+            token,
+            toolbox_note=note,
+            blocked=sandbox.blocked if started else list,
+        ),
         socket=listener,
         agent=agent,
         toolbox_note=note,

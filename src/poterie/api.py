@@ -1,5 +1,7 @@
 """コアの HTTP API。アプリと CLI はここだけを通してコアと話す。"""
 
+from collections.abc import Callable
+
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -18,11 +20,17 @@ class MessageIn(BaseModel):
 
 
 def create_app(
-    store: Store, memory: Memory, agent: Agent, token: str, toolbox_note: str = ""
+    store: Store,
+    memory: Memory,
+    agent: Agent,
+    token: str,
+    toolbox_note: str = "",
+    blocked: Callable[[], list[str]] = list,
 ) -> FastAPI:
     """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
     toolbox_note は、コンテナのツールが使えない理由。使えるなら空。
+    blocked は、出口の中継が拒んだ宛先を返す関数。
     """
 
     def existing_chat(chat_id: int) -> dict:
@@ -82,5 +90,9 @@ def create_app(
     @app.get("/toolbox")
     def get_toolbox() -> dict:
         return {"available": not toolbox_note, "note": toolbox_note}
+
+    @app.get("/toolbox/blocked")
+    def get_blocked() -> dict:
+        return {"hosts": blocked()}
 
     return app

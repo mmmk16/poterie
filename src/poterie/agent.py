@@ -27,10 +27,16 @@ SYSTEM_PROMPT = """\
 
 FOLDERS_GUIDE = """\
 shell、read_file、write_file は、隔離されたコンテナの中で実行されます。
-触れるのは下のフォルダだけで、外のネットワークには繋がりません。
-コマンドは先頭のフォルダで実行されます。
+触れるのは下のフォルダだけです。コマンドは先頭のフォルダで実行されます。
 
-{folders}"""
+{folders}
+
+{network}"""
+
+NETWORK_CLOSED = "コンテナから外のネットワークには繋がりません。"
+NETWORK_LIMITED = """\
+コンテナから外へは、次の宛先にだけ HTTP と HTTPS で繋がります：{hosts}
+それ以外への通信は失敗します。失敗したら、どの宛先が塞がれていたかを利用者に伝えてください。"""
 
 NO_FOLDERS = "フォルダは設定されていないので、shell、read_file、write_file は使えません。"
 
@@ -49,8 +55,10 @@ class Agent:
         tools: Tools,
         max_turns: int,
         folders: Sequence[str] = (),
+        allowed_hosts: Sequence[str] = (),
     ):
         self._folders = folders
+        self._allowed_hosts = allowed_hosts
         self._stopping = threading.Event()
         self._store = store
         self._memory = memory
@@ -98,14 +106,27 @@ class Agent:
 
     def _messages(self, chat_id: int) -> list[dict]:
         """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。"""
-        folders = "\n".join(f"- {folder}" for folder in self._folders)
         system = SYSTEM_PROMPT.format(
             limit=self._memory.limit,
             memory=self._memory.read() or "（まだ何も書かれていない）",
-            folders=FOLDERS_GUIDE.format(folders=folders) if folders else NO_FOLDERS,
+            folders=self._folders_guide(),
         )
         history = [_to_wire(message) for message in self._store.messages(chat_id)]
         return [{"role": "system", "content": system}] + _fill_missing_results(history)
+
+    def _folders_guide(self) -> str:
+        if not self._folders:
+            return NO_FOLDERS
+        return FOLDERS_GUIDE.format(
+            folders="\n".join(f"- {folder}" for folder in self._folders),
+            network=_network_guide(self._allowed_hosts),
+        )
+
+
+def _network_guide(allowed_hosts: Sequence[str]) -> str:
+    if not allowed_hosts:
+        return NETWORK_CLOSED
+    return NETWORK_LIMITED.format(hosts="、".join(allowed_hosts))
 
 
 def _to_wire(message: dict) -> dict:

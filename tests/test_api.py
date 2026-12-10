@@ -150,3 +150,14 @@ def test_toolbox_status(store, memory):
 
 def test_toolbox_is_available_when_there_is_no_note(client):
     assert client.get("/toolbox").json() == {"available": True, "note": ""}
+
+
+def test_blocked_hosts_are_listed(store, memory):
+    app = create_app(store, memory, StubAgent(store), TOKEN, blocked=lambda: ["example.com"])
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+
+    assert client.get("/toolbox/blocked").json() == {"hosts": ["example.com"]}
+
+
+def test_blocked_hosts_default_to_none(client):
+    assert client.get("/toolbox/blocked").json() == {"hosts": []}

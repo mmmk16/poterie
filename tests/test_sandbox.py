@@ -3,6 +3,8 @@ from pathlib import Path
 import pytest
 
 from poterie import sandbox
+from poterie.egress import InvalidHost
+from poterie.executor import ExecResult
 from poterie.sandbox import DockerError, Sandbox
 from poterie.toolbox import TOKEN_VARIABLE
 
@@ -17,11 +19,13 @@ class FakeDocker:
         self.envs = []
         self._fail_on = fail_on
 
-    def __call__(self, args, env=None):
+    def __call__(self, args, env=None, merge=False):
         self.calls.append(args)
         self.envs.append(env)
         if any(args[: len(prefix)] == list(prefix) for prefix in self._fail_on):
             raise DockerError(f"失敗: {' '.join(args)}")
+        if args[0] == "logs":
+            return "0 0 c TCP_DENIED/403 1 CONNECT blocked.example:443 - HIER_NONE/- -\n"
         return "127.0.0.1:55001\n" if args[0] == "port" else ""
 
     def find(self, *prefix):
@@ -29,14 +33,29 @@ class FakeDocker:
         return [call for call in self.calls if call[: len(prefix)] == list(prefix)]
 
 
-def make(docker):
+class ConnectedExecutor:
+    """繋がったことにする実行先。中から出口の中継に届くかの問い合わせには、届くと答える。"""
+
+    def __init__(self, url):
+        self.url = url
+        self.calls = []
+
+    def run(self, argv, stdin=None, cwd=None, timeout=60):
+        self.calls.append(argv)
+        return ExecResult("", "", 0, False)
+
+
+def make(docker, allowed_hosts=(), proxy_config=None):
     connected = []
 
     def connect(url, token):
         connected.append((url, token))
-        return f"executor for {url}"
+        return ConnectedExecutor(url)
 
-    return Sandbox(FOLDERS, "tok", runner=docker, connect=connect), connected
+    box = Sandbox(
+        FOLDERS, "tok", allowed_hosts, proxy_config, runner=docker, connect=connect
+    )
+    return box, connected
 
 
 def option(call, name):
@@ -50,7 +69,7 @@ def test_start_returns_an_executor_connected_to_the_published_port():
 
     executor = box.start()
 
-    assert executor == "executor for http://127.0.0.1:55001"
+    assert executor.url == "http://127.0.0.1:55001"
     assert connected == [("http://127.0.0.1:55001", "tok")]
 
 
@@ -87,7 +106,7 @@ def test_tool_container_has_resource_limits_and_reaps_orphans():
 
 def test_unreadable_port_output_cleans_up_and_is_a_docker_error():
     class NoPort(FakeDocker):
-        def __call__(self, args, env=None):
+        def __call__(self, args, env=None, merge=False):
             super().__call__(args, env)
             return ""
 
@@ -153,7 +172,7 @@ def test_stop_removes_containers_and_networks():
     make(docker)[0].stop()
 
     assert docker.calls == [
-        ["rm", "-f", sandbox.TOOL, sandbox.RELAY],
+        ["rm", "-f", sandbox.TOOL, sandbox.RELAY, sandbox.PROXY],
         ["network", "rm", sandbox.INNER, sandbox.OUTER],
     ]
 
@@ -164,3 +183,68 @@ def test_build_runs_docker_build_on_the_project(tmp_path):
     sandbox.build(tmp_path, runner=docker)
 
     assert docker.calls == [["build", "-t", sandbox.IMAGE, str(tmp_path)]]
+
+
+def test_without_allowed_hosts_no_proxy_is_started():
+    docker = FakeDocker()
+    make(docker)[0].start()
+
+    assert not [c for c in docker.find("run") if sandbox.PROXY_IMAGE in c]
+    tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
+    assert not [e for e in option(tool, "-e") if "proxy" in e.lower()]
+
+
+def test_with_allowed_hosts_proxy_joins_both_networks_with_the_written_config(tmp_path):
+    docker = FakeDocker()
+    config_path = tmp_path / "squid.conf"
+    make(docker, ["pypi.org"], config_path)[0].start()
+
+    proxy = next(c for c in docker.find("run") if sandbox.PROXY_IMAGE in c)
+    assert "acl allowed dstdomain pypi.org" in config_path.read_text()
+    assert option(proxy, "-v") == [f"{config_path}:/etc/squid/squid.conf:ro"]
+    assert option(proxy, "--network") == [sandbox.OUTER]
+    assert option(proxy, "-p") == []
+    assert ["network", "connect", sandbox.INNER, sandbox.PROXY] in docker.calls
+
+
+def test_tool_container_is_told_to_use_the_proxy(tmp_path):
+    docker = FakeDocker()
+    make(docker, ["pypi.org"], tmp_path / "squid.conf")[0].start()
+
+    tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
+    address = f"http://{sandbox.PROXY}:3128"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        assert f"{name}={address}" in option(tool, "-e")
+    assert option(tool, "--network") == [sandbox.INNER]
+
+
+def test_start_waits_until_the_proxy_is_reachable_from_inside(tmp_path):
+    docker = FakeDocker()
+
+    executor = make(docker, ["pypi.org"], tmp_path / "squid.conf")[0].start()
+
+    assert len(executor.calls) == 1
+
+
+def test_invalid_host_stops_before_creating_anything(tmp_path):
+    docker = FakeDocker()
+
+    with pytest.raises(InvalidHost):
+        make(docker, ["bad host"], tmp_path / "squid.conf")[0].start()
+
+    assert not docker.find("run") and not docker.find("network", "create")
+
+
+def test_blocked_reads_the_proxy_log(tmp_path):
+    docker = FakeDocker()
+    box = make(docker, ["pypi.org"], tmp_path / "squid.conf")[0]
+
+    assert box.blocked() == ["blocked.example"]
+    assert docker.calls == [["logs", sandbox.PROXY]]
+
+
+def test_blocked_is_empty_without_a_proxy():
+    docker = FakeDocker()
+
+    assert make(docker)[0].blocked() == []
+    assert docker.calls == []
