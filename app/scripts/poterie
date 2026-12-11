@@ -1,0 +1,6 @@
+#!/bin/sh
+# .app に入っている CLI。端末から、アプリと同じコアを操作する。
+#   /Applications/poterie.app/Contents/Resources/bin/poterie chat list
+RESOURCES="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$RESOURCES/core" PYTHONDONTWRITEBYTECODE=1 POTERIE_RESOURCES="$RESOURCES" \
+  exec "$RESOURCES/python/bin/python3" -m poterie "$@"

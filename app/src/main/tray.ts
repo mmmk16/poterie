@@ -19,12 +19,13 @@ export interface TrayActions {
 }
 
 /** メニューバーに置く。返り値に状態を渡すと、表示を更新する。 */
-export function createTray(actions: TrayActions): (state: AppState) => void {
-  // 絵はまだ用意していないので、文字だけで出す。
-  const tray = new Tray(nativeImage.createEmpty());
+export function createTray(actions: TrayActions, imagePath: string): (state: AppState) => void {
+  // 名前が Template で終わる絵は、macOS がメニューバーの明暗に合わせて塗る。絵がなければ文字で出す。
+  const image = nativeImage.createFromPath(imagePath);
+  const tray = new Tray(image);
   return (state) => {
     const working = workingCount(state.chats);
-    tray.setTitle(trayTitle(state.chats));
+    tray.setTitle(trayTitle(state.chats, !image.isEmpty()));
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "ウィンドウを開く", click: actions.open },

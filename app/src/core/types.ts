@@ -1,5 +1,7 @@
 /** コアの API と、メインプロセスとレンダラの間でやり取りする型。 */
 
+import type { LoginItem } from "./login";
+
 /** waiting は、モデルが人間に尋ねて答えを待っている状態。 */
 export type ChatState = "working" | "waiting" | "done" | "interrupted" | "failed";
 
@@ -96,6 +98,10 @@ export interface PoterieApi {
   getSettings(): Promise<Result<Settings>>;
   /** 検証して保存し、コアを起動し直す。作業中のチャットがあれば、先に人間に確かめる。 */
   applySettings(settings: Settings): Promise<Result<ApplyOutcome>>;
+  /** 「ログイン時に開く」の今の設定。 */
+  getLoginItem(): Promise<LoginItem>;
+  /** 「ログイン時に開く」を変え、変わったあとの設定を返す。 */
+  setOpenAtLogin(value: boolean): Promise<LoginItem>;
   getBlockedHosts(): Promise<Result<string[]>>;
   /** macOS の選択画面を出す。やめたら null。 */
   pickFolder(): Promise<string | null>;

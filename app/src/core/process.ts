@@ -1,4 +1,4 @@
-/** コアを実際のプロセスとして立てる。開発中の形（uv run）で起動する。 */
+/** コアを実際のプロセスとして立てる。包まれていれば中の Python で、開発中は uv run で起動する。 */
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -6,7 +6,22 @@ import { delimiter, join } from "node:path";
 import type { CoreProcess } from "./supervisor";
 
 const KEPT_LINES = 20;
-const COMMAND = ["run", "poterie", "core", "serve", "--stop-on-stdin-close"];
+const SERVE = ["core", "serve", "--stop-on-stdin-close"];
+
+/** コアの置き場。resources は包まれたアプリの資材の場所で、開発中は null。 */
+export interface CoreLocation {
+  resources: string | null;
+  /** 開発中に使う、pyproject.toml のある場所。 */
+  projectFolder: string;
+}
+
+/** コアの立て方。 */
+export interface Launch {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+}
 
 /** アプリとして起動されると PATH が通っていないことがあるので、よくある置き場所も見る。 */
 export function usualFolders(home: string): string[] {
@@ -40,20 +55,46 @@ function failed(reason: string): CoreProcess {
   return { closeStdin() {}, kill() {}, exited: Promise.resolve(), lastOutput: () => reason };
 }
 
-/** projectFolder（pyproject.toml のある場所）でコアを立てる。 */
+/** コアをどう立てるかを決める。立てられなければ、理由を返す。 */
+export function coreLaunch(
+  where: CoreLocation,
+  env: Record<string, string | undefined>,
+  home: string,
+  exists: (path: string) => boolean = existsSync,
+): Launch | { error: string } {
+  const extra = usualFolders(home);
+  const base = { ...env, PATH: searchPath(env.PATH, extra) };
+  if (where.resources !== null) {
+    return {
+      command: join(where.resources, "python", "bin", "python3"),
+      args: ["-m", "poterie", ...SERVE],
+      cwd: home,
+      env: {
+        ...base,
+        PYTHONPATH: join(where.resources, "core"),
+        POTERIE_RESOURCES: where.resources,
+        PYTHONDONTWRITEBYTECODE: "1",
+      },
+    };
+  }
+  const uv = findExecutable("uv", env.PATH, extra, exists);
+  if (uv === null) return { error: "uv が見つからない。" };
+  return { command: uv, args: ["run", "poterie", ...SERVE], cwd: where.projectFolder, env: base };
+}
+
+/** コアを立てる。 */
 export function spawnCore(
-  projectFolder: string,
+  where: CoreLocation,
   env: Record<string, string | undefined>,
   home: string,
 ): CoreProcess {
-  const extra = usualFolders(home);
-  const uv = findExecutable("uv", env.PATH, extra);
-  if (uv === null) return failed("uv が見つからない。");
+  const launch = coreLaunch(where, env, home);
+  if ("error" in launch) return failed(launch.error);
 
   // detached で自分の組を持たせ、強制終了のときに uv とコアをまとめて止められるようにする。
-  const child = spawn(uv, COMMAND, {
-    cwd: projectFolder,
-    env: { ...env, PATH: searchPath(env.PATH, extra) },
+  const child = spawn(launch.command, launch.args, {
+    cwd: launch.cwd,
+    env: launch.env,
     stdio: ["pipe", "pipe", "pipe"],
     detached: true,
   });

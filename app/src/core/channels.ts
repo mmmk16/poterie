@@ -10,6 +10,8 @@ export const CHANNELS = {
   getSettings: "settings:get",
   applySettings: "settings:apply",
   getBlockedHosts: "settings:blocked",
+  getLoginItem: "login:get",
+  setOpenAtLogin: "login:set",
   pickFolder: "pick:folder",
   pickModel: "pick:model",
   setOpenChat: "view:open-chat",

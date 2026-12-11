@@ -236,3 +236,20 @@ def test_llm_commands_explain_a_missing_model(config, capsys):
 
     assert code == 1
     assert "model" in capsys.readouterr().out
+
+
+def test_image_is_built_from_the_bundled_resources_when_the_app_says_where(tmp_path):
+    """包まれたアプリでは、Dockerfile はソースの並びではなく、アプリの資材の中にある。"""
+    assert cli.build_context({"POTERIE_RESOURCES": str(tmp_path)}) == tmp_path / "toolbox"
+    assert cli.build_context({}) == cli.PROJECT_ROOT
+
+
+def test_cli_runs_as_a_module():
+    """包まれたアプリは、python -m poterie でコアを立てる。"""
+    import subprocess
+    import sys
+
+    done = subprocess.run([sys.executable, "-m", "poterie", "--help"], capture_output=True, text=True)
+
+    assert done.returncode == 0
+    assert "core" in done.stdout

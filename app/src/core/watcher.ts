@@ -41,11 +41,11 @@ export function waitingCount(chats: Chat[]): number {
   return chats.filter((chat) => chat.state === "waiting").length;
 }
 
-/** メニューバーに出す文字。作業中の数と、質問待ちがあれば「?」に続けてその数。 */
-export function trayTitle(chats: Chat[]): string {
+/** メニューバーに出す文字。作業中の数と、質問待ちがあれば「?」に続けてその数。絵がなければ、名前も出す。 */
+export function trayTitle(chats: Chat[], hasImage: boolean): string {
   const working = workingCount(chats);
   const waiting = waitingCount(chats);
-  return ["poterie", working > 0 ? `${working}` : "", waiting > 0 ? `?${waiting}` : ""]
+  return [hasImage ? "" : "poterie", working > 0 ? `${working}` : "", waiting > 0 ? `?${waiting}` : ""]
     .filter(Boolean)
     .join(" ");
 }

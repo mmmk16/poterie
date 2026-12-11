@@ -8,7 +8,65 @@
     "start": "electron-vite build && electron .",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dist": "sh scripts/bundle-core.sh && sh scripts/make-icons.sh && electron-vite build && electron-builder --mac dir"
+  },
+  "build": {
+    "appId": "local.poterie.app",
+    "productName": "poterie",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**",
+      "package.json",
+      "!node_modules"
+    ],
+    "extraResources": [
+      {
+        "from": "build/python",
+        "to": "python"
+      },
+      {
+        "from": "build/core",
+        "to": "core"
+      },
+      {
+        "from": "build/trayTemplate.png",
+        "to": "trayTemplate.png"
+      },
+      {
+        "from": "build/trayTemplate@2x.png",
+        "to": "trayTemplate@2x.png"
+      },
+      {
+        "from": "../Dockerfile",
+        "to": "toolbox/Dockerfile"
+      },
+      {
+        "from": "scripts/poterie",
+        "to": "bin/poterie"
+      },
+      {
+        "from": "../pyproject.toml",
+        "to": "toolbox/pyproject.toml"
+      },
+      {
+        "from": "../src",
+        "to": "toolbox/src",
+        "filter": [
+          "**/*.py"
+        ]
+      }
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "target": "dir",
+      "category": "public.app-category.developer-tools",
+      "identity": "-",
+      "hardenedRuntime": false
+    }
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -22,6 +80,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

@@ -6,6 +6,7 @@ import { BrowserWindow, Menu, Notification, app, dialog, shell } from "electron"
 import { CHANNELS } from "../core/channels";
 import { CoreClient } from "../core/client";
 import { connectionPath, readConnection } from "../core/connection";
+import { openedAtLogin } from "../core/login";
 import { spawnCore } from "../core/process";
 import { Supervisor } from "../core/supervisor";
 import type { AppState, ApplyOutcome, Chat, Settings } from "../core/types";
@@ -24,8 +25,13 @@ const STATE_LABELS: Record<Chat["state"], string> = {
   failed: "失敗",
 };
 
-// 開発中は包まないので、コアはアプリの隣（pyproject.toml のある場所）から起動する。
-const projectFolder = process.env.POTERIE_PROJECT_DIR ?? dirname(app.getAppPath());
+// 包まれていれば、コアは資材の中にある。開発中は、アプリの隣（pyproject.toml のある場所）から起動する。
+const coreLocation = {
+  resources: app.isPackaged ? process.resourcesPath : null,
+  projectFolder: process.env.POTERIE_PROJECT_DIR ?? dirname(app.getAppPath()),
+};
+// 絵の置き場。包まれていれば資材の中、開発中は scripts/make-icons.sh が作る build/。
+const resourceFolder = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), "build");
 const connectionFile = connectionPath(process.env, homedir());
 const client = new CoreClient(() => readConnection(connectionFile));
 
@@ -41,7 +47,7 @@ let quitting = false;
 const notifications = new Set<Notification>(); // 押される前に片付けられないよう、持っておく
 
 const supervisor = new Supervisor({
-  spawn: () => spawnCore(projectFolder, process.env, homedir()),
+  spawn: () => spawnCore(coreLocation, process.env, homedir()),
   isHealthy: () => client.isHealthy(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   onChange: (core) => {
@@ -270,14 +276,18 @@ if (!app.requestSingleInstanceLock()) {
       applySettings,
     });
     refreshMenu();
-    updateTray = createTray({
-      open: showWindow,
-      openSettings,
-      restartCore: () => void supervisor.restart(),
-      quit: () => void quit(),
-    });
+    updateTray = createTray(
+      {
+        open: showWindow,
+        openSettings,
+        restartCore: () => void supervisor.restart(),
+        quit: () => void quit(),
+      },
+      join(resourceFolder, "trayTemplate.png"),
+    );
     updateTray(state);
-    showWindow();
+    // ログインで自動的に開かれたときは、ウィンドウを出さない。メニューバーにだけ現れる。
+    if (!openedAtLogin(app)) showWindow();
     setInterval(() => void poll(), POLL_MS);
     void supervisor.start();
   });

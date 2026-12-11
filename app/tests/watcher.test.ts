@@ -64,10 +64,15 @@ test("質問待ちの数を数える", () => {
 });
 
 test("メニューバーの文字は、作業中の数と、質問待ちがあればその数", () => {
-  expect(trayTitle([])).toBe("poterie");
-  expect(trayTitle([chat(1, "working"), chat(2, "working")])).toBe("poterie 2");
-  expect(trayTitle([chat(1, "working"), chat(2, "waiting")])).toBe("poterie 1 ?1");
-  expect(trayTitle([chat(2, "waiting")])).toBe("poterie ?1");
+  expect(trayTitle([], true)).toBe("");
+  expect(trayTitle([chat(1, "working"), chat(2, "working")], true)).toBe("2");
+  expect(trayTitle([chat(1, "working"), chat(2, "waiting")], true)).toBe("1 ?1");
+  expect(trayTitle([chat(2, "waiting")], true)).toBe("?1");
+});
+
+test("絵がないときは、名前を文字で出す", () => {
+  expect(trayTitle([], false)).toBe("poterie");
+  expect(trayTitle([chat(1, "working")], false)).toBe("poterie 1");
 });
 
 test("作業中の数を数える", () => {

@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LlmSettings, Settings } from "../../core/types";
+import { GeneralPane } from "./GeneralPane";
 import { ListEditor } from "./ListEditor";
 import { useAppState } from "./useAppState";
 
 const BLOCKED_POLL_MS = 3000;
 const PANE_KEY = "settings-pane";
 
-type Pane = "permissions" | "llm";
+type Pane = "general" | "permissions" | "llm";
 const PANES: { id: Pane; label: string }[] = [
+  { id: "general", label: "一般" },
   { id: "permissions", label: "許可" },
   { id: "llm", label: "推論サーバ" },
 ];
@@ -24,9 +26,10 @@ const NUMBER_FIELDS: { key: keyof LlmSettings; label: string; step: number; hint
 /** 最後に開いていたペイン。HIG：設定ウィンドウは、最後に見たペインで開く。 */
 function rememberedPane(): Pane {
   try {
-    return localStorage.getItem(PANE_KEY) === "llm" ? "llm" : "permissions";
+    const remembered = localStorage.getItem(PANE_KEY);
+    return PANES.find((pane) => pane.id === remembered)?.id ?? "general";
   } catch {
-    return "permissions";
+    return "general";
   }
 }
 
@@ -101,12 +104,24 @@ export function SettingsWindow() {
           aria-pressed={item.id === pane}
           onClick={() => setPane(item.id)}
         >
-          {item.id === "permissions" ? <ShieldIcon /> : <ChipIcon />}
+          {PANE_ICONS[item.id]}
           {item.label}
         </button>
       ))}
     </header>
   );
+
+  // 「一般」はコアの設定を使わないので、コアが止まっていても出す。
+  if (pane === "general") {
+    return (
+      <div className="settings">
+        {toolbar}
+        <section className="pane">
+          <GeneralPane />
+        </section>
+      </div>
+    );
+  }
 
   if (draft === null || saved === null) {
     return (
@@ -294,6 +309,17 @@ const ICON = {
   "aria-hidden": true,
 } as const;
 
+/** 「一般」を表す記号（調整のつまみ）。 */
+function SlidersIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M4 8h9M17 8h3M4 16h3M11 16h9" />
+      <circle cx="15" cy="8" r="2" />
+      <circle cx="9" cy="16" r="2" />
+    </svg>
+  );
+}
+
 /** 「許可」を表す記号（盾）。 */
 function ShieldIcon() {
   return (
@@ -314,3 +340,9 @@ function ChipIcon() {
     </svg>
   );
 }
+
+const PANE_ICONS: Record<Pane, ReactNode> = {
+  general: <SlidersIcon />,
+  permissions: <ShieldIcon />,
+  llm: <ChipIcon />,
+};

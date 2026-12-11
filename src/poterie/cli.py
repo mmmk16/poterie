@@ -3,6 +3,7 @@
 import argparse
 import os
 import shlex
+from collections.abc import Mapping
 from pathlib import Path
 
 import httpx
@@ -157,9 +158,18 @@ def _memory_show(args, config, transport) -> int:
     return 0
 
 
+def build_context(env: Mapping[str, str] = os.environ) -> Path:
+    """Dockerfile のある場所。包まれたアプリは、資材の場所を環境変数で伝えてくる。
+
+    資材のうち、イメージを作るのに要るものは toolbox/ にまとめてある。
+    """
+    resources = env.get("POTERIE_RESOURCES")
+    return Path(resources) / "toolbox" if resources else PROJECT_ROOT
+
+
 def _toolbox_build(args, config, transport) -> int:
     try:
-        sandbox.build(PROJECT_ROOT)
+        sandbox.build(build_context())
     except sandbox.DockerError as error:
         print(error)
         return 1

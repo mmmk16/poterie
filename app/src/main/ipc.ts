@@ -2,9 +2,10 @@
 
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { dialog, ipcMain, type OpenDialogOptions } from "electron";
+import { app, dialog, ipcMain, type OpenDialogOptions } from "electron";
 import { CHANNELS } from "../core/channels";
 import type { CoreClient } from "../core/client";
+import { loginItem, setOpenAtLogin } from "../core/login";
 import type { AppState, ApplyOutcome, Result, Settings } from "../core/types";
 
 /** 失敗を値に直す。IPC は例外の文面に前置きを付けるので、そのままでは人間に見せにくい。 */
@@ -33,6 +34,10 @@ export interface IpcActions {
 
 export function registerIpc(client: CoreClient, actions: IpcActions): void {
   ipcMain.handle(CHANNELS.getState, () => actions.getState());
+  ipcMain.handle(CHANNELS.getLoginItem, () => loginItem(app));
+  ipcMain.handle(CHANNELS.setOpenAtLogin, (_event, value: boolean) =>
+    setOpenAtLogin(app, value === true),
+  );
   ipcMain.handle(CHANNELS.getChat, (_event, id: number) => settle(client.getChat(Number(id))));
   ipcMain.handle(CHANNELS.createChat, (_event, message: string) =>
     settle(client.createChat(String(message))),
