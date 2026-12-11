@@ -11,7 +11,7 @@ from poterie import config as config_module
 from poterie import connection, llm_server, sandbox, server
 from poterie.config import Config
 
-STATE_LABELS = {"working": "作業中", "done": "完了", "interrupted": "中断", "failed": "失敗"}
+STATE_LABELS = {"working": "作業中", "done": "完了", "interrupted": "中断", "failed": "失敗", "waiting": "質問待ち"}
 ROLE_LABELS = {"user": "あなた", "assistant": "poterie"}
 PROJECT_ROOT = Path(__file__).resolve().parents[2]  # Dockerfile のある場所
 NOT_RUNNING = "コアが動いていません。`poterie core serve` で起動してください。"

@@ -96,7 +96,7 @@ def test_unexpected_error_becomes_a_failed_result(tmp_path):
 def test_all_tools_are_offered(tools):
     names = [d["function"]["name"] for d in tools.definitions()]
 
-    assert names == ["memory_update", "shell", "read_file", "write_file"]
+    assert names == ["memory_update", "shell", "read_file", "write_file", "ask_user"]
 
 
 def test_shell_runs_through_sh_in_the_default_folder(tmp_path):
@@ -196,3 +196,18 @@ def test_tiny_output_limit_still_shortens(tmp_path):
     result = tools.call("read_file", {"path": "big"})
 
     assert len(result.output) < 100
+
+
+def test_ask_user_is_offered_and_reports_that_the_question_was_passed_on(tools):
+    assert "ask_user" in [d["function"]["name"] for d in tools.definitions()]
+
+    result = tools.call("ask_user", {"question": "A と B のどちらにしますか？"})
+
+    assert result.ok
+    assert "次の発言" in result.output
+    assert result.log == "A と B のどちらにしますか？"
+
+
+def test_ask_user_refuses_an_empty_question(tools):
+    assert not tools.call("ask_user", {"question": "  "}).ok
+    assert not tools.call("ask_user", {}).ok

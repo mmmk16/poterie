@@ -35,3 +35,17 @@ export function shouldNotify(chat: Chat, view: View): boolean {
 export function workingCount(chats: Chat[]): number {
   return chats.filter((chat) => chat.state === "working").length;
 }
+
+/** 人間の答えを待っているチャットの数。 */
+export function waitingCount(chats: Chat[]): number {
+  return chats.filter((chat) => chat.state === "waiting").length;
+}
+
+/** メニューバーに出す文字。作業中の数と、質問待ちがあれば「?」に続けてその数。 */
+export function trayTitle(chats: Chat[]): string {
+  const working = workingCount(chats);
+  const waiting = waitingCount(chats);
+  return ["poterie", working > 0 ? `${working}` : "", waiting > 0 ? `?${waiting}` : ""]
+    .filter(Boolean)
+    .join(" ");
+}

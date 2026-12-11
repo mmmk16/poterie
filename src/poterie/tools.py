@@ -19,6 +19,10 @@ class ToolResult:
     log: str
 
 
+ASK_USER = "ask_user"
+ASKED = "質問を利用者に伝えた。答えは利用者の次の発言で届く。それまで作業を進めないこと。"
+
+
 def _failure(reason: str) -> ToolResult:
     return ToolResult(ok=False, output=reason, log=reason)
 
@@ -62,6 +66,7 @@ class Tools:
             "shell": (self._shell, ["command"]),
             "read_file": (self._read_file, ["path"]),
             "write_file": (self._write_file, ["path", "content"]),
+            ASK_USER: (self._ask_user, ["question"]),
         }
 
     def definitions(self) -> list[dict]:
@@ -84,6 +89,12 @@ class Tools:
                 "write_file",
                 "ファイルを作るか、全文を書き換える。途中のフォルダがなければ作る。",
                 {"path": "書くファイルのパス", "content": "ファイルの新しい全文"},
+            ),
+            _definition(
+                ASK_USER,
+                "利用者に質問して、作業を止める。進め方が決まらないときだけ使う。"
+                "答えは、利用者の次の発言で届く。",
+                {"question": "利用者に見せる質問の文"},
             ),
         ]
 
@@ -116,6 +127,12 @@ class Tools:
             output=f"memory.md を更新した（{len(text)}/{self._memory.limit} 文字）。",
             log="\n".join(diff),
         )
+
+    def _ask_user(self, question: str) -> ToolResult:
+        """質問を受け取るだけ。人間に見せて待つのは、エージェントループの役目。"""
+        if not question.strip():
+            return _failure("質問の文が空。")
+        return ToolResult(ok=True, output=ASKED, log=question)
 
     def _shell(self, command: str) -> ToolResult:
         result = self._run(["sh", "-c", command])

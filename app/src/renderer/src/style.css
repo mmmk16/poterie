@@ -185,7 +185,8 @@ input[type="checkbox"] {
   font-size: 11px;
   color: var(--secondary);
 }
-.badge.working {
+.badge.working,
+.badge.waiting {
   color: var(--accent);
 }
 .badge.failed,

@@ -33,8 +33,10 @@ def read(path: Path) -> dict:
 
 
 def write(path: Path, values: dict) -> None:
-    """検証してから書く。画面で扱わない項目は、元の値を残す。誤りがあれば何も書かない。"""
-    _validate(values)
+    """検証してから書く。画面で扱わない項目は、元の値を残す。誤りがあれば何も書かない。
+
+    path のあるフォルダ（データ置き場）を含むフォルダは、触れてよいフォルダにできない。"""
+    _validate(values, data_dir=path.parent)
     merged = _load(path)
     merged["folders"] = _unique(values["folders"])
     merged["allowed_hosts"] = _unique(values["allowed_hosts"])
@@ -57,13 +59,13 @@ def _unique(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
 
-def _validate(values: dict) -> None:
+def _validate(values: dict, data_dir: Path) -> None:
     for key in ("folders", "allowed_hosts"):
         items = values.get(key)
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise InvalidSettings(f"{key} は文字列の並びで書くこと。")
     for folder in values["folders"]:
-        _validate_folder(folder)
+        _validate_folder(folder, data_dir)
     for host in values["allowed_hosts"]:
         try:
             egress.validate_host(host)
@@ -75,12 +77,17 @@ def _validate(values: dict) -> None:
     _validate_llm(llm)
 
 
-def _validate_folder(folder: str) -> None:
+def _validate_folder(folder: str, data_dir: Path) -> None:
     path = Path(folder).expanduser()
     if not path.is_absolute() or ":" in folder:
         raise InvalidSettings(f"フォルダは「:」を含まない絶対パスで書くこと：{folder}")
     if not path.is_dir():
         raise InvalidSettings(f"フォルダがない：{folder}")
+    if data_dir.resolve().is_relative_to(path.resolve()):
+        # ここを触れると、モデルが config.toml を書き換えて、許可を自分で広げられる。
+        raise InvalidSettings(
+            f"poterie のデータ置き場（{data_dir}）を含むフォルダは選べない：{folder}"
+        )
 
 
 def _validate_llm(llm: dict) -> None:

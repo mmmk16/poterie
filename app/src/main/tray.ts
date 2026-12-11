@@ -2,7 +2,7 @@
 
 import { Menu, Tray, nativeImage } from "electron";
 import type { AppState, CoreStatus } from "../core/types";
-import { workingCount } from "../core/watcher";
+import { trayTitle, waitingCount, workingCount } from "../core/watcher";
 
 const CORE_LABELS: Record<CoreStatus["state"], string> = {
   starting: "コア：起動中",
@@ -24,13 +24,14 @@ export function createTray(actions: TrayActions): (state: AppState) => void {
   const tray = new Tray(nativeImage.createEmpty());
   return (state) => {
     const working = workingCount(state.chats);
-    tray.setTitle(working > 0 ? `poterie ${working}` : "poterie");
+    tray.setTitle(trayTitle(state.chats));
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: "ウィンドウを開く", click: actions.open },
         { type: "separator" },
         { label: CORE_LABELS[state.core.state], enabled: false },
         { label: `作業中のチャット：${working}`, enabled: false },
+        { label: `質問待ちのチャット：${waitingCount(state.chats)}`, enabled: false },
         { label: "コアを再起動", click: actions.restartCore },
         { type: "separator" },
         { label: "設定…", click: actions.openSettings },

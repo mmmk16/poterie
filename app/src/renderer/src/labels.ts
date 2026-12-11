@@ -2,6 +2,7 @@ import type { ChatState, CoreStatus } from "../../core/types";
 
 export const STATE_LABELS: Record<ChatState, string> = {
   working: "作業中",
+  waiting: "質問待ち",
   done: "完了",
   interrupted: "中断",
   failed: "失敗",

@@ -9,6 +9,7 @@ from pathlib import Path
 WORKING = "working"
 DONE = "done"
 INTERRUPTED = "interrupted"
+WAITING = "waiting"  # モデルが人間に尋ねて、答えを待っている
 FAILED = "failed"
 
 SCHEMA = """

@@ -52,9 +52,9 @@ def test_file_values_are_read(path):
 def test_written_values_are_read_back(tmp_path, path):
     model = tmp_path / "m.gguf"
     model.write_text("")
-    values = valid(
-        tmp_path, folders=[str(tmp_path)], allowed_hosts=[".github.com"], llm_model=str(model)
-    )
+    work = tmp_path / "work"
+    work.mkdir()
+    values = valid(tmp_path, folders=[str(work)], allowed_hosts=[".github.com"], llm_model=str(model))
 
     settings.write(path, values)
 
@@ -121,3 +121,26 @@ def test_duplicates_are_written_once(tmp_path, path):
     settings.write(path, valid(tmp_path, allowed_hosts=["pypi.org", "pypi.org"]))
 
     assert settings.read(path)["allowed_hosts"] == ["pypi.org"]
+
+
+def test_folder_that_holds_the_data_dir_is_refused(tmp_path):
+    """データ置き場に触れると、モデルが config.toml を書き換えて許可を広げられる。"""
+    data = tmp_path / "home" / ".poterie"
+    data.mkdir(parents=True)
+    path = data / "config.toml"
+
+    for folder in (tmp_path / "home", data, tmp_path):
+        with pytest.raises(settings.InvalidSettings, match="データ置き場"):
+            settings.write(path, settings.read(path) | {"folders": [str(folder)]})
+
+
+def test_folder_next_to_the_data_dir_is_accepted(tmp_path):
+    data = tmp_path / "home" / ".poterie"
+    work = tmp_path / "home" / "work"
+    data.mkdir(parents=True)
+    work.mkdir()
+    path = data / "config.toml"
+
+    settings.write(path, settings.read(path) | {"folders": [str(work)]})
+
+    assert settings.read(path)["folders"] == [str(work)]

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Chat, ChatState } from "../src/core/types";
-import { finishedChats, shouldNotify, workingCount } from "../src/core/watcher";
+import { finishedChats, shouldNotify, trayTitle, waitingCount, workingCount } from "../src/core/watcher";
 
 const chat = (id: number, state: ChatState, updated_at = "t0"): Chat => ({
   id,
@@ -51,6 +51,23 @@ test("自分で中止したチャットは、通知しない", () => {
 
   expect(shouldNotify(chat(1, "interrupted"), view)).toBe(false);
   expect(shouldNotify(chat(2, "interrupted"), view)).toBe(true);
+});
+
+test("質問待ちになったチャットは、知らせる対象になる", () => {
+  const finished = finishedChats([chat(1, "working")], [chat(1, "waiting")]);
+
+  expect(finished.map((c) => c.id)).toEqual([1]);
+});
+
+test("質問待ちの数を数える", () => {
+  expect(waitingCount([chat(1, "waiting"), chat(2, "working"), chat(3, "waiting")])).toBe(2);
+});
+
+test("メニューバーの文字は、作業中の数と、質問待ちがあればその数", () => {
+  expect(trayTitle([])).toBe("poterie");
+  expect(trayTitle([chat(1, "working"), chat(2, "working")])).toBe("poterie 2");
+  expect(trayTitle([chat(1, "working"), chat(2, "waiting")])).toBe("poterie 1 ?1");
+  expect(trayTitle([chat(2, "waiting")])).toBe("poterie ?1");
 });
 
 test("作業中の数を数える", () => {

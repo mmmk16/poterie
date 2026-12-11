@@ -1,6 +1,7 @@
 /** コアの API と、メインプロセスとレンダラの間でやり取りする型。 */
 
-export type ChatState = "working" | "done" | "interrupted" | "failed";
+/** waiting は、モデルが人間に尋ねて答えを待っている状態。 */
+export type ChatState = "working" | "waiting" | "done" | "interrupted" | "failed";
 
 export interface Chat {
   id: number;

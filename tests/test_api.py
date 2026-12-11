@@ -176,7 +176,8 @@ def test_settings_are_read_and_written(settings_client, tmp_path):
     values = settings_client.get("/settings").json()
     assert values["folders"] == []
 
-    values["folders"] = [str(tmp_path)]
+    (tmp_path / "work").mkdir()
+    values["folders"] = [str(tmp_path / "work")]
     values["llm"]["context"] = 8192
     assert settings_client.put("/settings", json=values).status_code == 200
 

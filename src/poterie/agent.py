@@ -7,8 +7,8 @@ from collections.abc import Sequence
 from poterie.llm import LLM, Stopped, ToolCall
 from poterie.memory import Memory
 from poterie.progress import Progress
-from poterie.store import DONE, FAILED, INTERRUPTED, WORKING, Store
-from poterie.tools import Tools
+from poterie.store import DONE, FAILED, INTERRUPTED, WAITING, WORKING, Store
+from poterie.tools import ASK_USER, ToolResult, Tools
 
 SYSTEM_PROMPT = """\
 あなたは poterie。利用者の Mac の中で動くアシスタントです。日本語で簡潔に答えてください。
@@ -16,6 +16,10 @@ SYSTEM_PROMPT = """\
 下の「memory.md」は、会話をまたいで覚えておくことを書いたファイルの今の内容です。
 利用者について次回以降も役に立つことを知ったら、memory_update で全文を書き直してください。
 上限は {limit} 文字です。超える場合は、古い内容を整理して短くしてから書いてください。
+
+依頼があいまいで進め方が決まらないときや、取り返しのつかない操作の前で判断に迷うときは、
+ask_user で利用者に尋ねてください。自分で調べれば分かることは尋ねないでください。
+尋ねたら、答えが届くまで作業を進めないでください。
 
 # memory.md
 
@@ -110,11 +114,18 @@ class Agent:
                 self._record(chat_id, reply.content)
                 return DONE, _first_line(reply.content)
             self._record(chat_id, reply.content, [_dump(call) for call in reply.tool_calls])
+            questions = []
             for call in reply.tool_calls:
                 if self._should_stop(chat_id):
                     # 残りは実行しない。結果のない呼び出しは、次の発言のときに補われる。
                     return INTERRUPTED, STOPPED_NOTE
-                self._execute(chat_id, call)
+                if self._execute(chat_id, call).ok and call.name == ASK_USER:
+                    questions.append(call.arguments["question"])
+            if questions:
+                # 質問を発言として見せ、人間の答えを待つ。答えは、次の発言として届く。
+                question = "\n".join(questions)
+                self._record(chat_id, question)
+                return WAITING, _first_line(question)
         return FAILED, f"{self._max_turns} 周しても答えが出なかったので打ち切った。"
 
     def _should_stop(self, chat_id: int) -> bool:
@@ -126,7 +137,7 @@ class Agent:
         self._store.add_message(chat_id, "assistant", content, tool_calls=tool_calls)
         self.progress.reset_text(chat_id)
 
-    def _execute(self, chat_id: int, call: ToolCall) -> None:
+    def _execute(self, chat_id: int, call: ToolCall) -> ToolResult:
         self.progress.set_activity(chat_id, f"{_describe(call)} を実行中")
         try:
             result = self._tools.call(call.name, call.arguments)
@@ -134,6 +145,7 @@ class Agent:
             self.progress.set_activity(chat_id, "")
         self._store.add_operation(chat_id, call.name, call.arguments, result.log, result.ok)
         self._store.add_message(chat_id, "tool", result.output, tool_call_id=call.id)
+        return result
 
     def _messages(self, chat_id: int) -> list[dict]:
         """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。"""

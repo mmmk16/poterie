@@ -18,6 +18,7 @@ const APP_NAME = "poterie";
 const POLL_MS = 2000;
 const STATE_LABELS: Record<Chat["state"], string> = {
   working: "作業中",
+  waiting: "質問待ち",
   done: "完了",
   interrupted: "中断",
   failed: "失敗",

@@ -5,7 +5,7 @@ from poterie.executor import Unavailable
 from poterie.llm import Reply, Stopped, ToolCall
 from poterie.progress import Progress
 from poterie.memory import Memory
-from poterie.store import DONE, FAILED, INTERRUPTED, Store
+from poterie.store import DONE, FAILED, INTERRUPTED, WAITING, Store
 from poterie.tools import Tools
 
 
@@ -341,3 +341,74 @@ def test_stopping_between_tools_skips_the_rest(store, memory):
     assert memory.read() == "一つ目"
     assert store.get_chat(chat_id)["state"] == INTERRUPTED
     assert len(llm.requests) == 1
+
+
+def ask(question, call_id="q1"):
+    return Reply(content="", tool_calls=[ToolCall(call_id, "ask_user", {"question": question})])
+
+
+def test_asking_the_user_stops_and_waits_with_the_question_as_the_note(store, memory):
+    llm = FakeLLM(ask("名前は何にしますか？\n候補：a.txt、b.txt"), Reply("ここまで来てはいけない"))
+
+    chat_id = start(store, memory, llm, "ファイルを作って")
+
+    chat = store.get_chat(chat_id)
+    assert (chat["state"], chat["note"]) == (WAITING, "名前は何にしますか？")
+    messages = store.messages(chat_id)
+    assert [m["role"] for m in messages] == ["user", "assistant", "tool", "assistant"]
+    assert messages[-1]["content"] == "名前は何にしますか？\n候補：a.txt、b.txt"
+    assert store.operations(chat_id)[0]["tool"] == "ask_user"
+    assert len(llm.requests) == 1
+
+
+def test_the_answer_continues_the_work_with_the_question_in_the_history(store, memory):
+    llm = FakeLLM(ask("名前は？"), Reply("a.txt で作りました"))
+    chat_id = start(store, memory, llm, "ファイルを作って")
+
+    store.add_message(chat_id, "user", "a.txt")
+    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20).run(chat_id)
+
+    assert store.get_chat(chat_id)["state"] == DONE
+    assert [m["role"] for m in llm.requests[1][1:]] == ["user", "assistant", "tool", "assistant", "user"]
+    assert llm.requests[1][-2]["content"] == "名前は？"
+
+
+def test_other_tools_in_the_same_reply_run_before_waiting(store, memory):
+    reply = Reply(
+        content="",
+        tool_calls=[
+            ToolCall("q1", "ask_user", {"question": "一つ目？"}),
+            ToolCall("c1", "memory_update", {"text": "青"}),
+            ToolCall("q2", "ask_user", {"question": "二つ目？"}),
+        ],
+    )
+
+    chat_id = start(store, memory, FakeLLM(reply))
+
+    assert memory.read() == "青"
+    assert store.get_chat(chat_id)["state"] == WAITING
+    assert store.messages(chat_id)[-1]["content"] == "一つ目？\n二つ目？"
+
+
+def test_a_refused_question_does_not_wait(store, memory):
+    llm = FakeLLM(ask(" "), Reply("聞かずに進めました"))
+
+    chat_id = start(store, memory, llm)
+
+    assert store.get_chat(chat_id)["state"] == DONE
+
+
+def test_waiting_chats_survive_a_restart(store, memory):
+    chat_id = start(store, memory, FakeLLM(ask("名前は？")))
+
+    store.interrupt_working()
+
+    assert store.get_chat(chat_id)["state"] == WAITING
+
+
+def test_system_prompt_tells_when_to_ask(store, memory):
+    llm = FakeLLM(Reply("はい"))
+
+    start(store, memory, llm)
+
+    assert "ask_user" in llm.requests[0][0]["content"]
