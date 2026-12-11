@@ -30,6 +30,11 @@ export interface IpcActions {
   noteStopped(id: number, stopped: boolean): void;
   /** 設定を保存してコアを起動し直す。値が誤っていれば、理由を持つ例外。 */
   applySettings(settings: Settings): Promise<ApplyOutcome>;
+  /** フォルダを選んでもらい、プロジェクトを足す。 */
+  addProject(): void;
+  /** プロジェクトの行の右クリックメニューを出す。 */
+  showProjectMenu(id: string): void;
+  setCurrentProject(id: string): void;
   /** 一覧の行の右クリックメニューを出す。 */
   showChatMenu(id: number): void;
 }
@@ -41,8 +46,10 @@ export function registerIpc(client: CoreClient, actions: IpcActions): void {
     setOpenAtLogin(app, value === true),
   );
   ipcMain.handle(CHANNELS.getChat, (_event, id: number) => settle(client.getChat(Number(id))));
-  ipcMain.handle(CHANNELS.createChat, (_event, message: string) =>
-    settle(client.createChat(String(message))),
+  ipcMain.handle(
+    CHANNELS.createChat,
+    (_event, message: string, project: string) =>
+      settle(client.createChat(String(message), String(project))),
   );
   ipcMain.handle(CHANNELS.sendMessage, (_event, id: number, message: string) =>
     settle(client.sendMessage(Number(id), String(message))),
@@ -56,6 +63,11 @@ export function registerIpc(client: CoreClient, actions: IpcActions): void {
   ipcMain.on(CHANNELS.setOpenChat, (_event, id: number | null) =>
     actions.setOpenChat(id === null ? null : Number(id)),
   );
+  ipcMain.on(CHANNELS.addProject, () => actions.addProject());
+  ipcMain.on(CHANNELS.showProjectMenu, (_event, id: string) => actions.showProjectMenu(String(id)));
+  ipcMain.on(CHANNELS.setCurrentProject, (_event, id: string) =>
+    actions.setCurrentProject(String(id)),
+  );
   ipcMain.on(CHANNELS.showChatMenu, (_event, id: number) => actions.showChatMenu(Number(id)));
 
   // 設定。値の検証はコアが行うので、ここでは受けたものをそのまま渡す。
@@ -63,7 +75,9 @@ export function registerIpc(client: CoreClient, actions: IpcActions): void {
   ipcMain.handle(CHANNELS.applySettings, (_event, settings: Settings) =>
     settle(actions.applySettings(settings)),
   );
-  ipcMain.handle(CHANNELS.getBlockedHosts, () => settle(client.blockedHosts()));
+  ipcMain.handle(CHANNELS.getBlockedHosts, (_event, project: string) =>
+    settle(client.blockedHosts(String(project))),
+  );
   ipcMain.handle(CHANNELS.pickFolder, () =>
     pick({ title: "触れてよいフォルダを選ぶ", properties: ["openDirectory", "createDirectory"] }),
   );

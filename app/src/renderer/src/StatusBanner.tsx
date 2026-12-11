@@ -3,6 +3,7 @@ import { CORE_LABELS } from "./labels";
 
 interface Props {
   core: CoreStatus;
+  /** 選んでいるプロジェクトで、コンテナのツールが使えない理由。使えるなら空。 */
   toolboxNote: string;
   llmNote: string;
 }
@@ -21,7 +22,7 @@ export function StatusBanner({ core, toolboxNote, llmNote }: Props) {
   return (
     <div className="banner warning">
       {llmNote && <div>推論サーバは使えません。{llmNote}</div>}
-      {toolboxNote && <div>コンテナのツールは使えません。{toolboxNote}</div>}
+      {toolboxNote && <div>このプロジェクトでは、コンテナのツールは使えません。{toolboxNote}</div>}
     </div>
   );
 }

@@ -20,6 +20,14 @@ class Memory:
         """中身を返す。ファイルがなければ空文字列。"""
         return self._path.read_text(encoding="utf-8") if self._path.exists() else ""
 
+    def delete(self) -> None:
+        """ファイルを消す。プロジェクトを削除するときに使う。空になった置き場のフォルダも消す。"""
+        self._path.unlink(missing_ok=True)
+        try:
+            self._path.parent.rmdir()
+        except OSError:
+            pass  # ほかのファイルがある（「既定」の置き場はデータ置き場そのもの）か、もともとない
+
     def write(self, text: str) -> None:
         """全文を書き換える。上限を超える場合は拒否し、ファイルは変えない。"""
         if len(text) > self.limit:

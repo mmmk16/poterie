@@ -41,3 +41,13 @@ def test_write_leaves_no_temporary_files(memory, tmp_path):
     memory.write("二回目")
 
     assert [p.name for p in (tmp_path / "sub").iterdir()] == ["memory.md"]
+
+
+def test_delete_removes_the_file_and_reads_as_empty(tmp_path):
+    memory = Memory(tmp_path / "projects" / "a" / "memory.md", limit=100)
+    memory.write("好きな色は青")
+
+    memory.delete()
+    memory.delete()  # なくても落ちない
+
+    assert memory.read() == "" and not (tmp_path / "projects" / "a" / "memory.md").exists()

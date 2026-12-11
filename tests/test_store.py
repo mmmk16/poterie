@@ -159,3 +159,46 @@ def test_database_made_before_context_used_is_upgraded(tmp_path):
     assert store.get_chat(1)["context_used"] is None
     store.set_context_used(1, 5)
     assert store.get_chat(1)["context_used"] == 5
+
+
+def test_in_memory_store_works_across_threads_and_marks_chats_secret():
+    import threading
+
+    store = Store.in_memory(first_id=500)
+    made = []
+    thread = threading.Thread(target=lambda: made.append(store.create_chat("別のスレッドから")))
+    thread.start()
+    thread.join()
+
+    assert made == [500]
+    assert store.get_chat(500)["secret"] is True
+    assert store.list_chats()[0]["secret"] is True
+
+
+def test_store_on_disk_marks_chats_not_secret(store):
+    assert store.get_chat(store.create_chat("依頼"))["secret"] is False
+
+
+def test_chat_belongs_to_the_project_it_was_made_in(store):
+    plain = store.create_chat("既定で")
+    research = store.create_chat("調べもの", project_id="research")
+
+    assert store.get_chat(plain)["project_id"] == "default"
+    assert store.get_chat(research)["project_id"] == "research"
+    assert [chat["id"] for chat in store.list_chats(project_id="research")] == [research]
+    assert len(store.list_chats()) == 2
+
+
+def test_chats_made_before_projects_belong_to_the_default_project(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE chats (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
+            " state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,"
+            " updated_at TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO chats (title, state, created_at, updated_at) VALUES ('古い', 'done', 't', 't')")
+
+    assert Store(path).get_chat(1)["project_id"] == "default"

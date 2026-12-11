@@ -4,7 +4,7 @@ import type { AppState } from "../../core/types";
 const EMPTY: AppState = {
   core: { state: "starting", note: "" },
   chats: [],
-  toolboxNote: "",
+  projects: [],
   llmNote: "",
 };
 

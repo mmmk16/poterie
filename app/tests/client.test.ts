@@ -36,7 +36,7 @@ test("新しいチャットは発言を JSON で送り、番号を返す", async
   expect(id).toBe(7);
   expect(calls[0].url).toBe("http://127.0.0.1:4321/chats");
   expect(calls[0].init.method).toBe("POST");
-  expect(JSON.parse(String(calls[0].init.body))).toEqual({ message: "こんにちは" });
+  expect(JSON.parse(String(calls[0].init.body))).toEqual({ message: "こんにちは", project: "default" });
 });
 
 test("既存のチャットへの発言と、中身の取得", async () => {
@@ -50,34 +50,27 @@ test("既存のチャットへの発言と、中身の取得", async () => {
   expect(calls[1].url).toBe("http://127.0.0.1:4321/chats/3");
 });
 
-test("推論サーバとコンテナの様子を取りに行く", async () => {
+test("推論サーバの様子を取りに行く", async () => {
   const { calls, fetcher } = fakeFetch(200, { available: false, note: "モデルを読み込んでいる。" });
   const client = new CoreClient(connected, fetcher);
 
   expect((await client.llm()).note).toBe("モデルを読み込んでいる。");
-  await client.toolbox();
 
-  expect(calls.map((call) => call.url)).toEqual([
-    "http://127.0.0.1:4321/llm",
-    "http://127.0.0.1:4321/toolbox",
-  ]);
+  expect(calls.map((call) => call.url)).toEqual(["http://127.0.0.1:4321/llm"]);
 });
 
-test("設定の取得と保存、塞がれた宛先", async () => {
-  const { calls, fetcher } = fakeFetch(200, { folders: ["/work"], hosts: ["example.com"] });
+test("設定の取得と保存", async () => {
+  const { calls, fetcher } = fakeFetch(200, { projects: [], llm: {} });
   const client = new CoreClient(connected, fetcher);
 
   const settings = await client.getSettings();
   await client.saveSettings(settings);
-  const blocked = await client.blockedHosts();
 
   expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
     "GET http://127.0.0.1:4321/settings",
     "PUT http://127.0.0.1:4321/settings",
-    "GET http://127.0.0.1:4321/toolbox/blocked",
   ]);
   expect(JSON.parse(String(calls[1].init.body))).toEqual(settings);
-  expect(blocked).toEqual(["example.com"]);
 });
 
 test("中止は、そのチャットの stop を呼ぶ", async () => {
@@ -125,4 +118,40 @@ test("削除は、そのチャットに DELETE を送る", async () => {
 
   expect(calls[0].url).toBe("http://127.0.0.1:4321/chats/3");
   expect(calls[0].init.method).toBe("DELETE");
+});
+
+test("プロジェクトの一覧、プロジェクトを選んだチャットの作成、塞がれた宛先", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: 9, hosts: ["example.com"] });
+  const client = new CoreClient(connected, fetcher);
+
+  await client.listProjects();
+  await client.createChat("調べて", "research");
+  const hosts = await client.blockedHosts("research");
+
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/projects");
+  expect(JSON.parse(String(calls[1].init.body))).toEqual({ message: "調べて", project: "research" });
+  expect(calls[2].url).toBe("http://127.0.0.1:4321/toolbox/blocked?project=research");
+  expect(hosts).toEqual(["example.com"]);
+});
+
+test("プロジェクトの追加は、名前とフォルダを送り、できたプロジェクトを返す", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: "p1a2b3c4d", name: "仕事" });
+
+  const created = await new CoreClient(connected, fetcher).createProject("仕事", ["/work"], true);
+
+  expect(`${calls[0].init.method} ${calls[0].url}`).toBe("POST http://127.0.0.1:4321/projects");
+  expect(JSON.parse(String(calls[0].init.body))).toEqual({
+    name: "仕事",
+    folders: ["/work"],
+    secret: true,
+  });
+  expect(created.id).toBe("p1a2b3c4d");
+});
+
+test("プロジェクトの削除は、DELETE で頼む", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: "research" });
+
+  await new CoreClient(connected, fetcher).deleteProject("research");
+
+  expect(`${calls[0].init.method} ${calls[0].url}`).toBe("DELETE http://127.0.0.1:4321/projects/research");
 });

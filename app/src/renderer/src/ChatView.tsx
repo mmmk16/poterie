@@ -2,6 +2,7 @@ import { MarkdownText } from "./MarkdownText";
 import { useEffect, useRef, useState, type UIEvent } from "react";
 import { timeline, type TimelineItem } from "../../core/timeline";
 import type { ChatDetail, ContextUsage } from "../../core/types";
+import type { Selection } from "./App";
 import { Composer } from "./Composer";
 import { STATE_LABELS } from "./labels";
 
@@ -11,7 +12,11 @@ const WORKING_POLL_MS = 250; // 作業中は、答えが伸びるのが見える
 
 interface Props {
   /** 番号ならそのチャット、"new" なら新しいチャットの入力。 */
-  selection: number | "new";
+  selection: Selection;
+  /** 新しいチャットを作るプロジェクト。 */
+  projectId: string;
+  /** シークレットなプロジェクトか。新しいチャットの入力に、残らない旨を出す。 */
+  secret: boolean;
   /** コアが稼働中か。 */
   ready: boolean;
   onCreated(id: number): void;
@@ -20,14 +25,14 @@ interface Props {
 }
 
 /** 開いているチャットの中身と入力欄。中身は 1 秒ごとに読み直す。 */
-export function ChatView({ selection, ready, onCreated, onContext }: Props) {
+export function ChatView({ selection, projectId, secret, ready, onCreated, onContext }: Props) {
   const [chat, setChat] = useState<ChatDetail | null>(null);
   const [error, setError] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
   const following = useRef(true); // いちばん下を見ているか。上を読み返している間は、引き戻さない
 
   useEffect(() => {
-    if (selection === "new") return;
+    if (typeof selection !== "number") return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function load() {
@@ -67,8 +72,8 @@ export function ChatView({ selection, ready, onCreated, onContext }: Props) {
 
   async function send(text: string): Promise<string | null> {
     following.current = true; // 送ったら、答えが出るところを見せる
-    if (selection === "new") {
-      const result = await window.poterie.createChat(text);
+    if (typeof selection !== "number") {
+      const result = await window.poterie.createChat(text, projectId);
       if (result.ok) onCreated(result.value);
       return result.ok ? null : result.error;
     }
@@ -78,7 +83,7 @@ export function ChatView({ selection, ready, onCreated, onContext }: Props) {
   }
 
   async function stop() {
-    if (selection === "new" || !working) return;
+    if (typeof selection !== "number" || !working) return;
     const result = await window.poterie.stopChat(selection);
     setError(result.ok ? "" : result.error);
   }
@@ -92,6 +97,13 @@ export function ChatView({ selection, ready, onCreated, onContext }: Props) {
     <>
       <section className="timeline" onScroll={onScroll}>
         {selection === "new" && <p className="hint">頼みたいことを書いてください。</p>}
+        {selection === "new" && secret && (
+          <p className="hint">
+            シークレットなプロジェクト：会話は記録に残りません。削除するか、アプリを終了すると消えます。
+            <br />
+            ツールが作ったファイルは残ります。このプロジェクトには、覚え書き（memory.md）がありません。
+          </p>
+        )}
         {items.map((item, index) => (
           <Item key={index} item={item} />
         ))}

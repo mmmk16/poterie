@@ -1,16 +1,23 @@
 /** メインプロセス。コアを立てて見張り、ウィンドウとメニューバーを用意し、終わったら知らせる。 */
 
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { BrowserWindow, Menu, Notification, app, dialog, shell } from "electron";
 import { CHANNELS } from "../core/channels";
 import { CoreClient } from "../core/client";
 import { connectionPath, readConnection } from "../core/connection";
 import { openedAtLogin } from "../core/login";
+import { deletionWarning } from "../core/projects";
 import { spawnCore } from "../core/process";
 import { Supervisor } from "../core/supervisor";
-import type { AppState, ApplyOutcome, Chat, Settings } from "../core/types";
-import { finishedChats, removedChatIds, shouldNotify, workingCount } from "../core/watcher";
+import type { AppState, ApplyOutcome, Chat, Project, Settings } from "../core/types";
+import {
+  finishedChats,
+  notice,
+  removedChatIds,
+  restartWarning,
+  shouldNotify,
+} from "../core/watcher";
 import { registerIpc } from "./ipc";
 import { menuTemplate } from "./menu";
 import { createTray } from "./tray";
@@ -35,9 +42,11 @@ const resourceFolder = app.isPackaged ? process.resourcesPath : join(app.getAppP
 const connectionFile = connectionPath(process.env, homedir());
 const client = new CoreClient(() => readConnection(connectionFile));
 
-let state: AppState = { core: { state: "stopped", note: "" }, chats: [], toolboxNote: "", llmNote: "" };
+let state: AppState = { core: { state: "stopped", note: "" }, chats: [], projects: [], llmNote: "" };
 let seen: Chat[] | null = null; // 前回の一覧。通知するかどうかを決めるのに使う
 let openChatId: number | null = null;
+// いまのプロジェクト（新しいチャットを作る先）。メニューバーの「プロジェクトを削除…」の対象。
+let currentProjectId: string | null = null;
 const stoppedChatIds = new Set<number>(); // 人間が自分で中止したチャット。終わっても通知しない
 let window: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
@@ -52,7 +61,7 @@ const supervisor = new Supervisor({
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   onChange: (core) => {
     publish({ core });
-    if (core.state === "running") void refreshToolbox();
+    if (core.state === "running") void poll(); // 一覧とプロジェクトを、すぐに読む
   },
 });
 
@@ -65,21 +74,15 @@ function publish(change: Partial<AppState>): void {
   updateTray(state);
 }
 
-async function refreshToolbox(): Promise<void> {
-  try {
-    publish({ toolboxNote: (await client.toolbox()).note });
-  } catch {
-    // 次に稼働中になったときに、また読む
-  }
-}
-
 /** 一覧を読み直し、作業が終わったチャットを知らせる。 */
 async function poll(): Promise<void> {
   if (state.core.state !== "running") return;
   let chats: Chat[];
+  let projects: Project[];
   let llmNote: string;
   try {
     chats = await client.listChats();
+    projects = await client.listProjects(); // ツールが使えない理由は、使ってみて分かることがある
     llmNote = (await client.llm()).note; // あとから止まることもあるので、毎回確かめる
   } catch {
     return; // 起動し直しの途中など。次の回でまた読む
@@ -95,12 +98,13 @@ async function poll(): Promise<void> {
     window?.webContents.send(CHANNELS.chatDeleted, id);
   }
   seen = chats;
-  publish({ chats, llmNote });
+  const countChanged = projects.length !== state.projects.length;
+  publish({ chats, projects, llmNote });
+  if (countChanged) refreshMenu(); // 最後の 1 つになったら、「プロジェクトを削除…」を押せなくする
 }
 
 function notify(chat: Chat): void {
-  const body = chat.note ? `${STATE_LABELS[chat.state]}：${chat.note}` : STATE_LABELS[chat.state];
-  const notification = new Notification({ title: chat.title, body });
+  const notification = new Notification(notice(chat, STATE_LABELS[chat.state]));
   notifications.add(notification);
   notification.on("click", () => {
     showWindow();
@@ -203,15 +207,28 @@ function openOutside(url: string): void {
 function refreshMenu(): void {
   const template = menuTemplate(
     APP_NAME,
-    { openSettings, newChat, stopChat, deleteChat: deleteOpenChat, toggleSidebar },
-    { sidebarVisible, fullScreen: window?.isFullScreen() ?? false },
+    {
+      openSettings,
+      newChat: () => newChat(),
+      newProject: () => void addProject(),
+      stopChat,
+      deleteChat: deleteOpenChat,
+      deleteProject: () => void deleteProject(currentProjectId),
+      toggleSidebar,
+    },
+    {
+      sidebarVisible,
+      fullScreen: window?.isFullScreen() ?? false,
+      canDeleteProject: state.projects.length > 1,
+    },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function newChat(): void {
+/** 新しいチャットの入力を開く。project があれば、そのプロジェクトに作る。 */
+function newChat(project?: string): void {
   showWindow();
-  window?.webContents.send(CHANNELS.newChat);
+  window?.webContents.send(CHANNELS.newChat, project);
 }
 
 /** どのチャットを開いているかは画面が知っているので、画面に頼む。 */
@@ -219,8 +236,101 @@ function stopChat(): void {
   window?.webContents.send(CHANNELS.stopRequested);
 }
 
+/**
+ * フォルダを選んでもらい、そのフォルダに触れてよいプロジェクトを足す。名前はフォルダの名前にする。
+ *
+ * シークレットにするかは、ここで選んでもらう。あとから変えられないため。
+ * 宛先は付けないので、足した直後は外へ出られない。名前・フォルダ・宛先は、設定の「プロジェクト」で変えられる。
+ * コンテナは使うときに立てるので、コアを起動し直さなくてよい。
+ */
+async function addProject(): Promise<void> {
+  showWindow();
+  const parent = window;
+  if (parent === null || state.core.state !== "running") return; // コアが止まっている間は足せない
+  const chosen = await dialog.showOpenDialog(parent, {
+    title: "新規プロジェクト",
+    message: "このプロジェクトのチャットで、触れてよいフォルダを選んでください。",
+    buttonLabel: "プロジェクトを追加",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  const folder = chosen.filePaths[0];
+  if (chosen.canceled || folder === undefined) return;
+  const name = basename(folder);
+  const answer = await dialog.showMessageBox(parent, {
+    message: `プロジェクト「${name}」を追加しますか？`,
+    detail: `このプロジェクトのチャットは、${folder} だけに触れられます。外へは出られません（宛先は、設定で足せます）。`,
+    checkboxLabel: "シークレットにする（会話を記録に残さない。あとから変えられません）",
+    buttons: ["追加", "キャンセル"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return;
+  try {
+    const created = await client.createProject(name, [folder], answer.checkboxChecked);
+    await poll(); // 一覧にすぐ出す
+    parent.webContents.send(CHANNELS.projectAdded, created.id);
+  } catch (error) {
+    await dialog.showMessageBox(parent, {
+      type: "warning",
+      message: "プロジェクトを追加できませんでした",
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
 function deleteOpenChat(): void {
   if (openChatId !== null) void deleteChat(openChatId);
+}
+
+/**
+ * プロジェクトの行の右クリックメニュー。
+ * HIG：項目は少なく、その場でよく使うものに絞る。近道は出さない（メニューバーに出す）。
+ */
+function showProjectMenu(id: string): void {
+  if (window === null) return;
+  Menu.buildFromTemplate([
+    { label: "新規チャット", click: () => newChat(id) },
+    { type: "separator" },
+    { label: "削除…", enabled: state.projects.length > 1, click: () => void deleteProject(id) },
+  ]).popup({ window });
+}
+
+/**
+ * 人間に確かめてから、プロジェクトをチャットと覚え書きごと削除する。コアは起動し直さない。
+ *
+ * HIG：自分で選んだ破壊的操作の確かめでは、「キャンセル」を既定にしない（Return で進める。Esc で取り消す）。
+ * データを消すだけの確かめなので、注意の記号は付けない。
+ */
+async function deleteProject(id: string | null): Promise<void> {
+  const project = state.projects.find((candidate) => candidate.id === id);
+  if (project === undefined || state.projects.length <= 1) return;
+  showWindow();
+  const parent = window;
+  if (parent === null) return;
+  if (state.chats.some((chat) => chat.project_id === project.id && chat.state === "working")) {
+    await dialog.showMessageBox(parent, {
+      message: "作業中のチャットがあるプロジェクトは削除できません",
+      detail: "中止してから、もう一度削除してください。",
+    });
+    return;
+  }
+  const answer = await dialog.showMessageBox(parent, {
+    ...deletionWarning(project, state.chats),
+    buttons: ["削除", "キャンセル"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return;
+  try {
+    await client.deleteProject(project.id);
+  } catch (error) {
+    await dialog.showMessageBox(parent, {
+      message: "プロジェクトを削除できませんでした",
+      detail: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  await poll(); // 一覧からすぐに消し、開いていたチャットが消えたことを画面に伝える
 }
 
 /** 一覧の行の右クリックメニュー。 */
@@ -232,7 +342,7 @@ function showChatMenu(id: number): void {
 /**
  * 人間に確かめてから、チャットを会話と操作の記録ごと削除する。
  *
- * 取り消せないので、既定のボタンは「キャンセル」にする。
+ * HIG：自分で選んだ破壊的操作の確かめでは、「キャンセル」を既定にしない（Return で進める。Esc で取り消す）。
  * 作業中のチャットは消せない。一覧は少し古いことがあるので、コアも断る。
  */
 async function deleteChat(id: number): Promise<void> {
@@ -249,11 +359,10 @@ async function deleteChat(id: number): Promise<void> {
     return;
   }
   const answer = await dialog.showMessageBox(parent, {
-    type: "warning",
     message: `「${chat.title}」を削除しますか？`,
     detail: "会話と操作の記録が消えます。この操作は取り消せません。",
     buttons: ["削除", "キャンセル"],
-    defaultId: 1,
+    defaultId: 0,
     cancelId: 1,
   });
   if (answer.response !== 0) return;
@@ -279,23 +388,31 @@ function toggleSidebar(): void {
 /**
  * 設定を保存し、反映のためにコアを起動し直す。
  *
- * 作業中のチャットは再起動で中断されるので、先に人間に確かめる。やめたら何も書かない。
+ * 再起動で失うもの（作業中のチャット、シークレットのチャット）があれば、先に人間に確かめる。やめたら何も書かない。
  * 戻るのは起動し直しを始めたあと。進み具合は、状態の変化として画面に届く。
  */
 async function applySettings(settings: Settings): Promise<ApplyOutcome> {
-  const working = workingCount(state.chats);
-  if (working > 0 && !(await confirmRestart(working))) return "cancelled";
+  if (!(await confirmRestart())) return "cancelled";
   await client.saveSettings(settings);
   if (supervisor.attached) return "manual"; // 端末で動いているコアは、アプリからは起動し直せない
   void supervisor.restart();
   return "restarting";
 }
 
-/** HIG：題名で状況を言い、ボタンは結果を言う動詞にする。取り消しは「キャンセル」。 */
-async function confirmRestart(working: number): Promise<boolean> {
+/** メニューバーの「コアを再起動」。失うものがあれば、先に確かめる。 */
+async function restartCore(): Promise<void> {
+  if (await confirmRestart()) void supervisor.restart();
+}
+
+/**
+ * 再起動で失うものがあれば確かめ、進めてよいかを返す。なければ、確かめずに真を返す。
+ * HIG：題名で状況を言い、ボタンは結果を言う動詞にする。取り消しは「キャンセル」。
+ */
+async function confirmRestart(): Promise<boolean> {
+  const warning = restartWarning(state.chats);
+  if (warning === null) return true;
   const options = {
-    message: `作業中のチャットが ${working} 件あります`,
-    detail: "コアを再起動すると、作業は中断されます。中断したチャットは、次の発言で続きから再開できます。",
+    ...warning,
     buttons: ["再起動", "キャンセル"],
     defaultId: 0,
     cancelId: 1,
@@ -334,13 +451,16 @@ if (!app.requestSingleInstanceLock()) {
         stopped ? stoppedChatIds.add(id) : stoppedChatIds.delete(id),
       applySettings,
       showChatMenu,
+      showProjectMenu,
+      setCurrentProject: (id) => (currentProjectId = id),
+      addProject: () => void addProject(),
     });
     refreshMenu();
     updateTray = createTray(
       {
         open: showWindow,
         openSettings,
-        restartCore: () => void supervisor.restart(),
+        restartCore: () => void restartCore(),
         quit: () => void quit(),
       },
       join(resourceFolder, "trayTemplate.png"),

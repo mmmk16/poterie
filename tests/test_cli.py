@@ -41,14 +41,20 @@ def core(config):
             ("GET", "/chats"): [
                 {"id": 3, "state": "done", "title": "好きな色は青だと覚えて", "note": "覚えました"},
                 {"id": 2, "state": "working", "title": "調べもの", "note": ""},
+                {"id": 1000000001, "state": "done", "title": "内緒", "note": "", "secret": True},
             ],
             ("POST", "/chats"): {"id": 3},
             ("GET", "/chats/3"): CHAT,
             ("POST", "/chats/3/messages"): {"id": 3},
             ("DELETE", "/chats/3"): {"id": 3},
+            ("DELETE", "/projects/research"): {"id": "research"},
             ("GET", "/memory"): {"text": "好きな色は青", "limit": 2200},
             ("GET", "/toolbox"): {"available": False, "note": "Docker が動いていない"},
             ("GET", "/toolbox/blocked"): {"hosts": ["example.com", "www.python.org"]},
+            ("GET", "/projects"): [
+                {"id": "default", "name": "既定", "folders": ["/work/a"], "allowed_hosts": ["pypi.org"], "note": ""},
+                {"id": "research", "name": "調べもの", "folders": [], "allowed_hosts": [], "secret": True, "note": "フォルダが設定されていない。"},
+            ],
         }
         body = routes.get((request.method, request.url.path))
         if body is None:
@@ -85,7 +91,10 @@ def test_chat_new_sends_message_and_prints_id(config, core, capsys):
     code, out = run(["chat", "new", "好きな色は青だと覚えて"], config, transport, capsys)
 
     assert code == 0
-    assert json.loads(requests[0].content) == {"message": "好きな色は青だと覚えて"}
+    assert json.loads(requests[0].content) == {
+        "message": "好きな色は青だと覚えて",
+        "project": "default",
+    }
     assert "3" in out
 
 
@@ -117,6 +126,46 @@ def test_chat_show_prints_conversation_and_operations(config, core, capsys):
     assert "memory.md を更新した（6/2200 文字）" not in out
 
 
+def test_chat_list_marks_secret_chats(config, core, capsys):
+    _, out = run(["chat", "list"], config, core[0], capsys)
+
+    lines = out.splitlines()
+    assert "（シークレット）" in next(line for line in lines if "内緒" in line)
+    assert "シークレット" not in next(line for line in lines if "調べもの" in line)
+
+
+def test_chat_new_and_list_can_name_a_project(config, core, capsys):
+    transport, requests = core
+
+    run(["chat", "new", "--project", "research", "調べて"], config, transport, capsys)
+    run(["chat", "list", "--project", "research"], config, transport, capsys)
+    run(["toolbox", "status", "--project", "research"], config, transport, capsys)
+    run(["toolbox", "blocked", "--project", "research"], config, transport, capsys)
+
+    assert json.loads(requests[0].content)["project"] == "research"
+    assert [str(request.url.query, "ascii") for request in requests[1:]] == ["project=research"] * 3
+
+
+def test_project_list_shows_permissions_and_problems(config, core, capsys):
+    code, out = run(["project", "list"], config, core[0], capsys)
+
+    lines = out.splitlines()
+    assert code == 0
+    assert "default" in lines[0] and "既定" in lines[0] and "/work/a" in out and "pypi.org" in out
+    assert "フォルダが設定されていない" in out
+    assert "research（調べもの）（シークレット）" in out and "default（既定）（シークレット）" not in out
+
+
+def test_wrong_config_file_is_reported_instead_of_a_traceback(tmp_path, capsys, monkeypatch):
+    (tmp_path / "config.toml").write_text('[[projects]]\nid = "Bad Id"\nname = "x"\n')
+    monkeypatch.setenv("POTERIE_HOME", str(tmp_path))
+
+    code = cli.main(["chat", "list"])
+
+    assert code == 1
+    assert "id" in capsys.readouterr().out
+
+
 def test_chat_delete(config, core, capsys):
     transport, requests = core
 
@@ -127,6 +176,16 @@ def test_chat_delete(config, core, capsys):
     assert "チャット 3 を削除しました" in out
 
 
+def test_project_delete(config, core, capsys):
+    transport, requests = core
+
+    code, out = run(["project", "delete", "research"], config, transport, capsys)
+
+    assert code == 0
+    assert (requests[0].method, requests[0].url.path) == ("DELETE", "/projects/research")
+    assert "プロジェクト research を削除しました" in out
+
+
 def test_chat_show_prints_context_usage_when_known(config, core, capsys):
     CHAT["context"] = {"used": 20316, "limit": 32768}
     try:
@@ -135,6 +194,14 @@ def test_chat_show_prints_context_usage_when_known(config, core, capsys):
         del CHAT["context"]
 
     assert "コンテキスト：62%（20,316 / 32,768 トークン）" in out
+
+
+def test_memory_show_can_name_a_project(config, core, capsys):
+    transport, requests = core
+
+    run(["memory", "show", "--project", "resume"], config, transport, capsys)
+
+    assert str(requests[-1].url).endswith("/memory?project=resume")
 
 
 def test_memory_show(config, core, capsys):

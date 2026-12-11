@@ -10,6 +10,8 @@ const detail = (
   state: "done",
   note: "",
   updated_at: "",
+  secret: false,
+  project_id: "default",
   progress: null,
   context: null,
   ...partial,

@@ -20,6 +20,7 @@ class ToolResult:
 
 
 ASK_USER = "ask_user"
+MEMORY_UPDATE = "memory_update"
 ASKED = "質問を利用者に伝えた。答えは利用者の次の発言で届く。それまで作業を進めないこと。"
 
 
@@ -46,23 +47,26 @@ def _definition(name: str, description: str, parameters: dict[str, str]) -> dict
 
 
 class Tools:
-    """エージェントが使えるツールの一覧。コマンドとファイル操作は executor の中で行う。"""
+    """エージェントが使えるツールの一覧。コマンドとファイル操作は executor の中で行う。
+
+    memory は、このツールが書く覚え書き。None なら（シークレットなプロジェクト）、memory_update はない。
+    """
 
     def __init__(
         self,
-        memory: Memory,
+        memory: Memory | None,
         executor: Executor,
         cwd: str | None = None,
         timeout: float = 60,
         output_limit: int = 20000,
     ):
-        self._memory = memory
+        self.memory = memory
         self._executor = executor
         self._cwd = cwd
         self._timeout = timeout
         self._output_limit = output_limit
         self._handlers = {
-            "memory_update": (self._memory_update, ["text"]),
+            MEMORY_UPDATE: (self._memory_update, ["text"]),
             "shell": (self._shell, ["command"]),
             "read_file": (self._read_file, ["path"]),
             "write_file": (self._write_file, ["path", "content"]),
@@ -70,14 +74,8 @@ class Tools:
         }
 
     def definitions(self) -> list[dict]:
-        """OpenAI 互換の形式でツール定義を返す。"""
-        return [
-            _definition(
-                "memory_update",
-                "memory.md の全文を書き換える。会話をまたいで覚えておくことだけを書く。"
-                f"上限は {self._memory.limit} 文字。今の内容に足す場合も、全文を渡すこと。",
-                {"text": "memory.md の新しい全文"},
-            ),
+        """OpenAI 互換の形式でツール定義を返す。覚え書きがなければ、memory_update を除く。"""
+        return ([] if self.memory is None else [self._memory_definition()]) + [
             _definition(
                 "shell",
                 "隔離されたコンテナの中で、シェルのコマンドを 1 つ実行する。"
@@ -98,8 +96,21 @@ class Tools:
             ),
         ]
 
+    def _memory_definition(self) -> dict:
+        return _definition(
+            MEMORY_UPDATE,
+            "memory.md の全文を書き換える。会話をまたいで覚えておくことだけを書く。"
+            f"上限は {self.memory.limit} 文字。今の内容に足す場合も、全文を渡すこと。",
+            {"text": "memory.md の新しい全文"},
+        )
+
     def call(self, name: str, arguments: dict) -> ToolResult:
-        """ツールを実行する。失敗は例外にせず、結果としてモデルに返す。"""
+        """ツールを実行する。失敗は例外にせず、結果としてモデルに返す。
+
+        覚え書きがなければ、渡していない memory_update をモデルが呼んでも、断る。
+        """
+        if self.memory is None and name == MEMORY_UPDATE:
+            return _failure("このチャットには覚え書きがないので、memory_update は使えない。")
         if name not in self._handlers:
             return _failure(f"{name} というツールはない。")
         handler, required = self._handlers[name]
@@ -114,9 +125,9 @@ class Tools:
             return _failure(f"{name} の実行に失敗した：{error}")
 
     def _memory_update(self, text: str) -> ToolResult:
-        before = self._memory.read()
+        before = self.memory.read()
         try:
-            self._memory.write(text)
+            self.memory.write(text)
         except MemoryTooLarge as error:
             return _failure(str(error))
         diff = difflib.unified_diff(
@@ -124,7 +135,7 @@ class Tools:
         )
         return ToolResult(
             ok=True,
-            output=f"memory.md を更新した（{len(text)}/{self._memory.limit} 文字）。",
+            output=f"memory.md を更新した（{len(text)}/{self.memory.limit} 文字）。",
             log="\n".join(diff),
         )
 

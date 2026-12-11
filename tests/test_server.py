@@ -1,5 +1,4 @@
 import os
-from pathlib import Path
 import signal
 import stat
 import subprocess
@@ -14,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from poterie import connection, server
-from poterie.config import Config
-from poterie.sandbox import DockerError
+from poterie.config import Config, Project
+from poterie.executor import ExecResult
 from poterie.store import DONE, INTERRUPTED, WORKING, Store
 
 
@@ -181,25 +180,20 @@ def test_stop_interrupts_working_chats_and_removes_connection_file(config):
     assert not config.connection_path.exists()
 
 
-class Unreachable:
-    """立ったはずのコンテナ。頼むと必ず失敗する。"""
-
+class FakeExecutor:
     def run(self, argv, stdin=None, cwd=None, timeout=60):
-        raise RuntimeError("使われないはず")
+        return ExecResult("出力", "", 0, False)
 
 
 class FakeSandbox:
-    """コンテナを立てたことにする。error を渡すと、起動に失敗する。"""
+    """コンテナを立てたことにする。呼ばれた順を calls に足す。"""
 
-    def __init__(self, error=None):
-        self._error = error
-        self.calls = []
+    def __init__(self, calls):
+        self.calls = calls
 
     def start(self):
         self.calls.append("start")
-        if self._error:
-            raise self._error
-        return Unreachable()
+        return FakeExecutor()
 
     def stop(self):
         self.calls.append("stop")
@@ -208,87 +202,47 @@ class FakeSandbox:
         return ["blocked.example"]
 
 
-def test_without_folders_no_container_is_started(config):
-    box = FakeSandbox()
+def start_with_folder(tmp_path, calls, llm_server=None):
+    """フォルダのある「既定」だけの設定で、偽のコンテナを使ってコアを立てる。"""
+    config = Config(data_dir=tmp_path / ".poterie", projects=(Project("default", "既定", (tmp_path,)),))
+    core = server.start(config, make_box=lambda project: FakeSandbox(calls), llm_server=llm_server)
+    target = connection.read(config.connection_path)
+    return core, TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
 
-    core = server.start(config, sandbox=box)
+
+def use_a_tool(core):
+    return core.projects.workplace("default").tools.call("shell", {"command": "ls"})
+
+
+def test_no_container_is_started_until_a_tool_is_used(tmp_path):
+    calls = []
+
+    core, _ = start_with_folder(tmp_path, calls)
     core.stop()
 
-    assert box.calls == []
-    assert "folders" in core.toolbox_note
+    assert calls == []
 
 
-def test_with_folders_container_is_started_and_removed(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-    box = FakeSandbox()
+def test_container_started_by_a_tool_is_removed_at_stop(tmp_path):
+    calls = []
+    core, _ = start_with_folder(tmp_path, calls)
 
-    core = server.start(config, sandbox=box)
-    assert box.calls == ["start"]
-    assert core.toolbox_note == ""
-
+    assert use_a_tool(core).ok
     core.stop()
-    assert box.calls == ["start", "stop"]
+
+    assert calls == ["start", "stop"]
+    assert not use_a_tool(core).ok  # 片付けのあとで立て直さない
 
 
-def test_core_starts_even_when_container_cannot_start(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-    box = FakeSandbox(error=DockerError("Docker が動いていない"))
-
-    core = server.start(config, sandbox=box)
+def test_project_without_folders_says_why_tools_are_unavailable(config):
+    core = server.start(config)
     try:
-        assert "Docker が動いていない" in core.toolbox_note
         target = connection.read(config.connection_path)
         client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
-        assert client.get("/toolbox").json() == {"available": False, "note": core.toolbox_note}
+        status = client.get("/toolbox").json()
+        assert status["available"] is False and "フォルダも宛先も設定されていない" in status["note"]
     finally:
         core.stop()
-
-
-def test_missing_folder_is_reported_without_starting_a_container(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path / "nothing",))
-    box = FakeSandbox()
-
-    core = server.start(config, sandbox=box)
-    core.stop()
-
-    assert box.calls == []
-    assert "nothing" in core.toolbox_note
-
-
-@pytest.mark.parametrize("folder", ["relative/path", "/work/with:colon"])
-def test_unusable_folder_path_is_reported(tmp_path, folder):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(Path(folder),))
-    box = FakeSandbox()
-
-    core = server.start(config, sandbox=box)
-    core.stop()
-
-    assert box.calls == []
-    assert folder in core.toolbox_note
-
-
-def test_unexpected_container_error_still_lets_the_core_start(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-
-    core = server.start(config, sandbox=FakeSandbox(error=IndexError("想定外")))
-    core.stop()
-
-    assert "想定外" in core.toolbox_note
-
-
-def test_container_is_removed_when_startup_fails_after_it_started(tmp_path, monkeypatch):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-    box = FakeSandbox()
-
-    def fail(*args, **kwargs):
-        raise OSError("書けない")
-
-    monkeypatch.setattr(connection, "write", fail)
-
-    with pytest.raises(OSError):
-        server.start(config, sandbox=box)
-
-    assert box.calls == ["start", "stop"]
 
 
 def test_after_stop_the_agent_no_longer_overwrites_interrupted(tmp_path):
@@ -307,14 +261,39 @@ def test_after_stop_the_agent_no_longer_overwrites_interrupted(tmp_path):
 
 
 def test_blocked_hosts_come_from_the_started_container(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-    core = server.start(config, sandbox=FakeSandbox())
+    core, client = start_with_folder(tmp_path, [])
     try:
-        target = connection.read(config.connection_path)
-        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert client.get("/toolbox/blocked").json() == {"hosts": []}
+        use_a_tool(core)
         assert client.get("/toolbox/blocked").json() == {"hosts": ["blocked.example"]}
     finally:
         core.stop()
+
+
+def test_each_project_gets_its_own_named_container_and_proxy_file(tmp_path, monkeypatch):
+    made = []
+
+    class Recording:
+        def __init__(self, folders, token, allowed_hosts, proxy_config, name):
+            made.append((name, tuple(folders), tuple(allowed_hosts), proxy_config.name))
+
+    monkeypatch.setattr(server, "Sandbox", Recording)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    config = Config(
+        data_dir=tmp_path / ".poterie",
+        projects=(
+            Project("default", "既定", (tmp_path / "a",), ("pypi.org",)),
+            Project("resume", "履歴書", (tmp_path / "b",)),
+        ),
+    )
+
+    server.start(config, llm_server=FakeLLMServer([])).stop()
+
+    assert made == [
+        ("poterie-default", (tmp_path / "a",), ("pypi.org",), "squid-default.conf"),
+        ("poterie-resume", (tmp_path / "b",), (), "squid-resume.conf"),
+    ]
 
 
 class FakeLLMServer:
@@ -340,14 +319,14 @@ class FakeLLMServer:
         self.calls.append("llm stop")
 
 
-def test_llm_server_loads_while_the_container_starts_and_is_stopped_at_the_end(tmp_path):
-    config = Config(data_dir=tmp_path / ".poterie", folders=(tmp_path,))
-    box = FakeSandbox()
+def test_llm_server_is_launched_at_startup_and_stopped_after_the_containers(tmp_path):
+    calls = []
+    core, _ = start_with_folder(tmp_path, calls, llm_server=FakeLLMServer(calls))
+    use_a_tool(core)
 
-    core = server.start(config, sandbox=box, llm_server=FakeLLMServer(box.calls))
     core.stop()
 
-    assert box.calls == ["llm launch", "start", "llm wait", "stop", "llm stop"]
+    assert calls == ["llm launch", "llm wait", "start", "stop", "llm stop"]
 
 
 def test_llm_note_is_served_by_the_api(config):
@@ -356,6 +335,44 @@ def test_llm_note_is_served_by_the_api(config):
         target = connection.read(config.connection_path)
         client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
         assert client.get("/llm").json() == {"available": False, "note": "モデルを読み込んでいる。"}
+    finally:
+        core.stop()
+
+
+def test_chats_of_a_secret_project_live_only_as_long_as_the_core(tmp_path):
+    config = Config(
+        data_dir=tmp_path / ".poterie",
+        projects=(Project("default", "既定"), Project("vault", "金庫", secret=True)),
+    )
+
+    def start_core():
+        core = server.start(config, llm_server=FakeLLMServer([]))
+        target = connection.read(config.connection_path)
+        return core, TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+
+    core, client = start_core()
+    try:
+        saved = client.post("/chats", json={"message": "ふつう"}).json()["id"]
+        client.post("/chats", json={"message": "内緒の話", "project": "vault"})
+        assert len(client.get("/chats").json()) == 2
+    finally:
+        core.stop()
+
+    core, client = start_core()
+    try:
+        assert [chat["id"] for chat in client.get("/chats").json()] == [saved]
+    finally:
+        core.stop()
+    assert "内緒の話".encode() not in config.db_path.read_bytes()
+
+
+def test_chats_are_made_in_the_asked_project_and_unknown_projects_are_refused(config):
+    core = server.start(config, llm_server=FakeLLMServer([]))
+    try:
+        target = connection.read(config.connection_path)
+        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert [project["id"] for project in client.get("/projects").json()] == ["default"]
+        assert client.post("/chats", json={"message": "x", "project": "nowhere"}).status_code == 404
     finally:
         core.stop()
 
@@ -380,6 +397,6 @@ def test_settings_api_reads_the_config_file_of_the_data_folder(config):
     try:
         target = connection.read(config.connection_path)
         client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
-        assert client.get("/settings").json()["allowed_hosts"] == ["pypi.org"]
+        assert client.get("/settings").json()["projects"][0]["allowed_hosts"] == ["pypi.org"]
     finally:
         core.stop()

@@ -134,9 +134,9 @@ def test_relay_publishes_only_on_loopback_and_joins_both_networks():
 
     relay = next(c for c in docker.find("run") if sandbox.RELAY_IMAGE in c)
     assert option(relay, "-p") == ["127.0.0.1::8000"]
-    assert option(relay, "--network") == [sandbox.OUTER]
+    assert option(relay, "--network") == ["poterie-outer"]
     assert docker.find("network", "connect") == [
-        ["network", "connect", sandbox.INNER, sandbox.RELAY]
+        ["network", "connect", "poterie-inner", "poterie-relay"]
     ]
 
 
@@ -172,8 +172,8 @@ def test_stop_removes_containers_and_networks():
     make(docker)[0].stop()
 
     assert docker.calls == [
-        ["rm", "-f", sandbox.TOOL, sandbox.RELAY, sandbox.PROXY],
-        ["network", "rm", sandbox.INNER, sandbox.OUTER],
+        ["rm", "-f", "poterie-toolbox", "poterie-relay", "poterie-proxy"],
+        ["network", "rm", "poterie-inner", "poterie-outer"],
     ]
 
 
@@ -202,9 +202,9 @@ def test_with_allowed_hosts_proxy_joins_both_networks_with_the_written_config(tm
     proxy = next(c for c in docker.find("run") if sandbox.PROXY_IMAGE in c)
     assert "acl allowed dstdomain pypi.org" in config_path.read_text()
     assert option(proxy, "-v") == [f"{config_path}:/etc/squid/squid.conf:ro"]
-    assert option(proxy, "--network") == [sandbox.OUTER]
+    assert option(proxy, "--network") == ["poterie-outer"]
     assert option(proxy, "-p") == []
-    assert ["network", "connect", sandbox.INNER, sandbox.PROXY] in docker.calls
+    assert ["network", "connect", "poterie-inner", "poterie-proxy"] in docker.calls
 
 
 def test_tool_container_is_told_to_use_the_proxy(tmp_path):
@@ -212,10 +212,10 @@ def test_tool_container_is_told_to_use_the_proxy(tmp_path):
     make(docker, ["pypi.org"], tmp_path / "squid.conf")[0].start()
 
     tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
-    address = f"http://{sandbox.PROXY}:3128"
+    address = "http://poterie-proxy:3128"
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
         assert f"{name}={address}" in option(tool, "-e")
-    assert option(tool, "--network") == [sandbox.INNER]
+    assert option(tool, "--network") == ["poterie-inner"]
 
 
 def test_start_waits_until_the_proxy_is_reachable_from_inside(tmp_path):
@@ -240,7 +240,7 @@ def test_blocked_reads_the_proxy_log(tmp_path):
     box = make(docker, ["pypi.org"], tmp_path / "squid.conf")[0]
 
     assert box.blocked() == ["blocked.example"]
-    assert docker.calls == [["logs", sandbox.PROXY]]
+    assert docker.calls == [["logs", "poterie-proxy"]]
 
 
 def test_blocked_is_empty_without_a_proxy():
@@ -248,3 +248,28 @@ def test_blocked_is_empty_without_a_proxy():
 
     assert make(docker)[0].blocked() == []
     assert docker.calls == []
+
+
+def test_named_sandbox_keeps_its_containers_and_networks_apart():
+    docker = FakeDocker()
+    box = Sandbox(FOLDERS, "tok", ("pypi.org",), Path("/tmp/squid.conf"), name="poterie-resume",
+                  runner=docker, connect=lambda url, token: ConnectedExecutor(url))
+
+    box.stop()
+
+    assert docker.calls == [
+        ["rm", "-f", "poterie-resume-toolbox", "poterie-resume-relay", "poterie-resume-proxy"],
+        ["network", "rm", "poterie-resume-inner", "poterie-resume-outer"],
+    ]
+
+
+def test_without_folders_the_tool_container_mounts_nothing_and_works_in_its_home():
+    docker = FakeDocker()
+    box = Sandbox((), "tok", ("pypi.org",), Path("/tmp/squid.conf"), runner=docker,
+                  connect=lambda url, token: ConnectedExecutor(url))
+
+    box.start()
+
+    tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
+    assert option(tool, "-v") == []
+    assert option(tool, "-w") == [sandbox.SCRATCH]

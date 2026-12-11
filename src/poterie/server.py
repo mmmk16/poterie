@@ -17,14 +17,13 @@ from fastapi import FastAPI
 from poterie import connection
 from poterie.agent import Agent
 from poterie.api import create_app
-from poterie.config import Config
-from poterie.executor import Executor, Unavailable
+from poterie.config import Config, Project
 from poterie.llm import LLM
 from poterie.llm_server import LLMServer
-from poterie.memory import Memory
+from poterie.projects import Box, Projects
 from poterie.sandbox import Sandbox
+from poterie.records import SECRET_FIRST_ID, Records
 from poterie.store import Store
-from poterie.tools import Tools
 
 SHUTDOWN_WAIT_SECONDS = 1
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -37,10 +36,9 @@ class Core:
     app: FastAPI
     socket: socket.socket
     agent: Agent
-    toolbox_note: str
-    _store: Store
+    projects: Projects
+    _store: Records
     _connection_path: Path
-    _sandbox: Sandbox | None
     _llm_server: LLMServer
 
     def llm_note(self) -> str:
@@ -53,46 +51,30 @@ class Core:
         self.agent.request_stop()  # 以後、残ったスレッドが「中断」を書き換えないようにする
         self._store.interrupt_working()
         self._connection_path.unlink(missing_ok=True)
-        if self._sandbox is not None:
-            self._sandbox.stop()
+        self.projects.stop()
         self._llm_server.stop()
 
 
 def start(
     config: Config,
-    sandbox: Sandbox | None = None,
+    make_box: Callable[[Project], Box] | None = None,
     llm_server: LLMServer | None = None,
     should_stop: Callable[[], bool] = lambda: False,
 ) -> Core:
     """コアを組み立てる。前回「作業中」のまま残ったチャットは「中断」に直す。
 
     推論サーバが動いていなければ立てる。should_stop が真を返したら、モデルの読み込みを待つのをやめる。
+    ツール用コンテナはここでは立てない。プロジェクトごとに、最初に使うときに立てる。
+    make_box は、プロジェクトからコンテナの組を作る関数。
     """
-    store = Store(config.db_path)
+    # シークレットのチャットはメモリにだけ置く。コアを止めると消える。
+    store = Records(Store(config.db_path), Store.in_memory(first_id=SECRET_FIRST_ID))
     store.interrupt_working()
-    memory = Memory(config.memory_path, config.memory_limit)
-
-    sandbox = sandbox or Sandbox(
-        config.folders, secrets.token_urlsafe(32), config.allowed_hosts, config.proxy_config_path
-    )
-    # モデルの読み込みは時間がかかるので、先に始めておき、コンテナを立てたあとで待つ。
+    projects = Projects(config, make_box or (lambda project: _sandbox(config, project)))
     llm_server = llm_server or LLMServer(config.llm, config.llm_url, config.llm_log_path)
     llm_server.launch()
-    executor = _start_executor(config, sandbox)
     llm_server.wait_until_ready(should_stop)
-    started = not isinstance(executor, Unavailable)
-    note = "" if started else executor.reason
-    tools = Tools(
-        memory,
-        executor,
-        cwd=str(config.folders[0]) if config.folders else None,
-        timeout=config.exec_timeout,
-        output_limit=config.output_limit,
-    )
-    folders = [str(folder) for folder in config.folders] if started else []
-    agent = Agent(
-        store, memory, LLM(config.llm_url), tools, config.max_turns, folders, config.allowed_hosts
-    )
+    agent = Agent(store, LLM(config.llm_url), projects.workplace, config.max_turns)
 
     try:
         token = secrets.token_urlsafe(32)
@@ -100,18 +82,14 @@ def start(
         listener.bind(("127.0.0.1", 0))
         connection.write(config.connection_path, listener.getsockname()[1], token)
     except BaseException:
-        if started:  # 立てたコンテナを残さない
-            sandbox.stop()
         llm_server.stop()
         raise
     return Core(
         app=create_app(
             store,
-            memory,
             agent,
             token,
-            toolbox_note=note,
-            blocked=sandbox.blocked if started else list,
+            projects,
             llm_note=llm_server.note,
             settings_path=config.config_path,
             progress=agent.progress,
@@ -119,27 +97,22 @@ def start(
         ),
         socket=listener,
         agent=agent,
-        toolbox_note=note,
+        projects=projects,
         _store=store,
         _connection_path=config.connection_path,
-        _sandbox=sandbox if started else None,
         _llm_server=llm_server,
     )
 
 
-def _start_executor(config: Config, sandbox: Sandbox) -> Executor:
-    """ツール用コンテナを立てる。立てられなくてもコアは動かすので、理由を持つ代役を返す。"""
-    if not config.folders:
-        return Unavailable("フォルダが設定されていない。config.toml の folders に絶対パスを書くこと。")
-    for folder in config.folders:
-        if not folder.is_absolute() or ":" in str(folder):
-            return Unavailable(f"フォルダは「:」を含まない絶対パスで書くこと：{folder}")
-        if not folder.is_dir():
-            return Unavailable(f"設定されたフォルダがない：{folder}")
-    try:
-        return sandbox.start()
-    except Exception as error:  # 理由が何であれ、対話と memory.md は使えるようにコアは起動する
-        return Unavailable(f"ツール用コンテナを起動できなかった。{error}")
+def _sandbox(config: Config, project: Project) -> Sandbox:
+    """そのプロジェクトのコンテナの組。名前と設定ファイルに id を付けて、ほかの組と分ける。"""
+    return Sandbox(
+        project.folders,
+        secrets.token_urlsafe(32),
+        project.allowed_hosts,
+        config.proxy_config_path(project.id),
+        name=f"poterie-{project.id}",
+    )
 
 
 def _stop_when_stdin_closes() -> None:
@@ -174,8 +147,12 @@ def serve(config: Config, stop_on_stdin_close: bool = False) -> NoReturn:
     core = None
     try:
         core = start(config, should_stop=lambda: stop_requested)
-        if core.toolbox_note:
-            print(f"コンテナのツールは使えません。{core.toolbox_note}", flush=True)
+        for project in core.projects.list():
+            if project["note"]:
+                print(
+                    f"プロジェクト「{project['name']}」では、コンテナのツールは使えません。{project['note']}",
+                    flush=True,
+                )
         if llm_note := core.llm_note():
             print(f"推論サーバは使えません。{llm_note}", flush=True)
         web = uvicorn.Server(

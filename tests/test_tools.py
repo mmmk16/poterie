@@ -1,6 +1,6 @@
 import pytest
 
-from poterie.executor import ExecResult, ExecutorUnavailable, Unavailable
+from poterie.executor import ExecResult, Unavailable
 from poterie.memory import Memory
 from poterie.tools import Tools
 
@@ -211,3 +211,13 @@ def test_ask_user_is_offered_and_reports_that_the_question_was_passed_on(tools):
 def test_ask_user_refuses_an_empty_question(tools):
     assert not tools.call("ask_user", {"question": "  "}).ok
     assert not tools.call("ask_user", {}).ok
+
+
+def test_memory_update_is_neither_offered_nor_run_without_a_memory():
+    tools = Tools(None, Unavailable("実行先なし"))
+
+    names = [d["function"]["name"] for d in tools.definitions()]
+    result = tools.call("memory_update", {"text": "内緒の話"})
+
+    assert "memory_update" not in names and "shell" in names
+    assert not result.ok and "覚え書きがない" in result.output

@@ -4,6 +4,7 @@ from poterie.agent import Agent
 from poterie.executor import Unavailable
 from poterie.llm import Reply, Stopped, ToolCall
 from poterie.progress import Progress
+from poterie.projects import Workplace
 from poterie.memory import Memory
 from poterie.store import DONE, FAILED, INTERRUPTED, WAITING, Store
 from poterie.tools import Tools
@@ -30,6 +31,12 @@ class FakeLLM:
         return reply
 
 
+def place(tools, folders=(), allowed_hosts=()):
+    """どのプロジェクトのチャットにも、同じ作業場を渡す。"""
+    usable = bool(folders or allowed_hosts)
+    return lambda project_id: Workplace(tools, folders, allowed_hosts, usable)
+
+
 def update_memory(text, call_id="c1"):
     return Reply(content="", tool_calls=[ToolCall(call_id, "memory_update", {"text": text})])
 
@@ -48,7 +55,7 @@ def start(store, memory, llm, text="こんにちは", max_turns=20):
     """依頼を 1 つ持つチャットを作り、エージェントを最後まで回す。"""
     chat_id = store.create_chat(text)
     store.add_message(chat_id, "user", text)
-    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=max_turns).run(chat_id)
+    Agent(store, llm, place(Tools(memory, Unavailable("実行先なし"))), max_turns=max_turns).run(chat_id)
     return chat_id
 
 
@@ -154,7 +161,7 @@ def test_tool_call_left_without_result_is_patched_on_resume(store, memory):
     store.add_message(chat_id, "user", "もう一度")
     llm = FakeLLM(Reply("はい"))
 
-    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20).run(chat_id)
+    Agent(store, llm, place(Tools(memory, Unavailable("実行先なし"))), max_turns=20).run(chat_id)
 
     sent = llm.requests[0][1:]
     assert [(m["role"], m.get("tool_call_id")) for m in sent] == [
@@ -181,7 +188,7 @@ def test_system_prompt_lists_the_folders(store, memory):
     store.add_message(chat_id, "user", "依頼")
     tools = Tools(memory, Unavailable("実行先なし"))
 
-    Agent(store, memory, llm, tools, max_turns=20, folders=("/work/a", "/work/b")).run(chat_id)
+    Agent(store, llm, place(tools, ("/work/a", "/work/b")), max_turns=20).run(chat_id)
 
     system = llm.requests[0][0]["content"]
     assert "/work/a" in system and "/work/b" in system
@@ -200,7 +207,7 @@ def test_stop_request_during_a_tool_call_leaves_the_chat_interrupted(store, memo
     chat_id = store.create_chat("依頼")
     store.add_message(chat_id, "user", "覚えて")
     tools = Tools(memory, Unavailable("実行先なし"))
-    agent = Agent(store, memory, llm, tools, max_turns=20)
+    agent = Agent(store, llm, place(tools), max_turns=20)
     original = tools.call
 
     def call_then_stop(name, arguments):
@@ -219,7 +226,7 @@ def test_run_after_stop_request_does_nothing_but_mark_interrupted(store, memory)
     llm = FakeLLM(Reply("呼ばれない"))
     chat_id = store.create_chat("依頼")
     store.add_message(chat_id, "user", "依頼")
-    agent = Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20)
+    agent = Agent(store, llm, place(Tools(memory, Unavailable("実行先なし"))), max_turns=20)
 
     agent.request_stop()
     agent.run(chat_id)
@@ -235,7 +242,7 @@ def test_system_prompt_lists_allowed_hosts(store, memory):
     tools = Tools(memory, Unavailable("実行先なし"))
 
     Agent(
-        store, memory, llm, tools, max_turns=20, folders=("/work/a",), allowed_hosts=("pypi.org",)
+        store, llm, place(tools, ("/work/a",), ("pypi.org",)), max_turns=20
     ).run(chat_id)
 
     system = llm.requests[0][0]["content"]
@@ -249,7 +256,7 @@ def test_system_prompt_says_network_is_closed_without_allowed_hosts(store, memor
     store.add_message(chat_id, "user", "依頼")
     tools = Tools(memory, Unavailable("実行先なし"))
 
-    Agent(store, memory, llm, tools, max_turns=20, folders=("/work/a",)).run(chat_id)
+    Agent(store, llm, place(tools, ("/work/a",)), max_turns=20).run(chat_id)
 
     assert "外のネットワークには繋がりません" in llm.requests[0][0]["content"]
 
@@ -267,7 +274,7 @@ def test_progress_shows_the_growing_answer_and_is_cleared_at_the_end(store, memo
     chat_id = store.create_chat("依頼")
     store.add_message(chat_id, "user", "依頼")
     tools = Tools(memory, Unavailable("実行先なし"))
-    Agent(store, memory, FakeLLM(answer), tools, max_turns=20, progress=progress).run(chat_id)
+    Agent(store, FakeLLM(answer), place(tools), max_turns=20, progress=progress).run(chat_id)
 
     assert seen == [{"text": "途中", "activity": ""}]
     assert progress.get(chat_id) is None
@@ -288,7 +295,7 @@ def test_progress_names_the_tool_that_is_running(store, memory):
 
     tools.call = call_and_look
 
-    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+    Agent(store, llm, place(tools), max_turns=20, progress=progress).run(chat_id)
 
     assert seen == [{"text": "", "activity": "memory_update：好きな色は青 … を実行中"}]
 
@@ -307,7 +314,7 @@ def test_stopping_while_the_model_answers_keeps_the_partial_answer(store, memory
     store.add_message(chat_id, "user", "依頼")
     tools = Tools(memory, Unavailable("実行先なし"))
 
-    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+    Agent(store, llm, place(tools), max_turns=20, progress=progress).run(chat_id)
 
     chat = store.get_chat(chat_id)
     assert (chat["state"], chat["note"]) == (INTERRUPTED, "中止しました")
@@ -336,7 +343,7 @@ def test_stopping_between_tools_skips_the_rest(store, memory):
 
     tools.call = call_then_stop
 
-    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+    Agent(store, llm, place(tools), max_turns=20, progress=progress).run(chat_id)
 
     assert memory.read() == "一つ目"
     assert store.get_chat(chat_id)["state"] == INTERRUPTED
@@ -366,7 +373,7 @@ def test_the_answer_continues_the_work_with_the_question_in_the_history(store, m
     chat_id = start(store, memory, llm, "ファイルを作って")
 
     store.add_message(chat_id, "user", "a.txt")
-    Agent(store, memory, llm, Tools(memory, Unavailable("実行先なし")), max_turns=20).run(chat_id)
+    Agent(store, llm, place(Tools(memory, Unavailable("実行先なし"))), max_turns=20).run(chat_id)
 
     assert store.get_chat(chat_id)["state"] == DONE
     assert [m["role"] for m in llm.requests[1][1:]] == ["user", "assistant", "tool", "assistant", "user"]
@@ -429,6 +436,79 @@ def test_unknown_tokens_leave_the_previous_value(store, memory):
     chat_id = start(store, memory, FakeLLM(Reply("一回目", tokens=120)))
     store.add_message(chat_id, "user", "続き")
 
-    Agent(store, memory, FakeLLM(Reply("二回目")), Tools(memory, Unavailable("実行先なし")), max_turns=5).run(chat_id)
+    Agent(store, FakeLLM(Reply("二回目")), place(Tools(memory, Unavailable("実行先なし"))), max_turns=5).run(chat_id)
 
     assert store.get_chat(chat_id)["context_used"] == 120
+
+
+class WatchingLLM(FakeLLM):
+    """渡されたツールの名前も覚える。"""
+
+    def __init__(self, *replies):
+        super().__init__(*replies)
+        self.tool_names = []
+
+    def complete(self, messages, tools, on_text=None, should_stop=None):
+        self.tool_names.append([tool["function"]["name"] for tool in tools])
+        return super().complete(messages, tools, on_text, should_stop)
+
+
+def test_chat_without_a_memory_is_told_so_and_cannot_update_one(store):
+    llm = WatchingLLM(update_memory("内緒の話"), Reply("覚えられません"))
+    chat_id = store.create_chat("内緒")
+    store.add_message(chat_id, "user", "内緒の話を覚えて")
+
+    Agent(store, llm, place(Tools(None, Unavailable("実行先なし"))), max_turns=5).run(chat_id)
+
+    system = llm.requests[0][0]["content"]
+    assert "# memory.md" not in system and "memory_update" not in system
+    assert "覚えられない" in system
+    assert "memory_update" not in llm.tool_names[0]
+    assert store.operations(chat_id)[0]["ok"] is False  # モデルが勝手に呼んでも、断る
+
+
+def test_saved_chat_is_still_offered_memory_update(store, memory):
+    llm = WatchingLLM(Reply("やあ"))
+
+    start(store, memory, llm)
+
+    assert "memory_update" in llm.tool_names[0]
+    assert "# memory.md" in llm.requests[0][0]["content"]
+
+
+def test_each_chat_gets_the_workplace_of_its_own_project(store, memory):
+    asked = []
+
+    def workplaces(project_id):
+        asked.append(project_id)
+        folders = {"resume": ("/work/resume",), "research": ()}[project_id]
+        hosts = {"resume": (), "research": ("duckduckgo.com",)}[project_id]
+        return Workplace(Tools(memory, Unavailable("実行先なし")), folders, hosts, usable=True)
+
+    llm = FakeLLM(Reply("はい"))
+    agent = Agent(store, llm, workplaces, max_turns=5)
+    for project_id in ("resume", "research"):
+        chat_id = store.create_chat("依頼", project_id=project_id)
+        store.add_message(chat_id, "user", "依頼")
+        agent.run(chat_id)
+
+    resume, research = (request[0]["content"] for request in llm.requests)
+    assert asked == ["resume", "research"]
+    assert "/work/resume" in resume and "duckduckgo.com" not in resume
+    assert "/work/resume" not in research and "duckduckgo.com" in research
+    assert "作業用の場所" in research and "使えません" not in research
+
+
+def test_memory_of_another_project_never_enters_the_prompt(store, tmp_path):
+    memories = {name: Memory(tmp_path / name / "memory.md", limit=2200) for name in ("resume", "research")}
+    places = {name: Workplace(Tools(m, Unavailable("実行先なし")), (), (), False) for name, m in memories.items()}
+    llm = FakeLLM(update_memory("住所は東京"), Reply("覚えました"), Reply("知りません"))
+    agent = Agent(store, llm, places.__getitem__, max_turns=5)
+
+    for project_id in ("resume", "research"):
+        chat_id = store.create_chat("依頼", project_id=project_id)
+        store.add_message(chat_id, "user", "依頼")
+        agent.run(chat_id)
+
+    assert memories["resume"].read() == "住所は東京" and memories["research"].read() == ""
+    assert "住所は東京" not in llm.requests[-1][0]["content"]

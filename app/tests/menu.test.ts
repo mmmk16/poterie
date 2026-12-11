@@ -4,15 +4,17 @@ import { menuTemplate, type MenuActions } from "../src/main/menu";
 const actions: MenuActions = {
   openSettings() {},
   newChat() {},
+  newProject() {},
   stopChat() {},
   deleteChat() {},
+  deleteProject() {},
   toggleSidebar() {},
 };
 
-const build = (sidebarVisible = true, fullScreen = false) =>
-  menuTemplate("poterie", actions, { sidebarVisible, fullScreen });
+const build = (sidebarVisible = true, fullScreen = false, canDeleteProject = true) =>
+  menuTemplate("poterie", actions, { sidebarVisible, fullScreen, canDeleteProject });
 const items = (menu: ReturnType<typeof build>[number]) =>
-  (menu.submenu as { label?: string; accelerator?: string; type?: string }[]) ?? [];
+  (menu.submenu as { label?: string; accelerator?: string; type?: string; enabled?: boolean }[]) ?? [];
 
 test("メニューは、アプリ・ファイル・編集・表示・ウインドウの順に並ぶ", () => {
   expect(build().map((menu) => menu.label)).toEqual([
@@ -42,9 +44,9 @@ test("「新規チャット」は ⌘N", () => {
 });
 
 test("「中止」は ⌘.（取り消しの近道）", () => {
-  const file = items(build()[1]);
+  const stop = items(build()[1]).find((item) => item.label === "中止");
 
-  expect(file[1]).toMatchObject({ label: "中止", accelerator: "Command+." });
+  expect(stop?.accelerator).toBe("Command+.");
 });
 
 test("サイドバーの項目名は、今の状態を映す", () => {
@@ -67,4 +69,21 @@ test("「チャットを削除…」はファイルメニューにあり、近�
   // ⌘⌫ は入力欄で「行頭まで消す」に使うので、近道にしない。
   expect(remove).toBeDefined();
   expect(remove?.accelerator).toBeUndefined();
+});
+
+test("シークレットはプロジェクトの性質なので、「新規シークレットチャット」はない", () => {
+  expect(items(build()[1]).some((item) => item.label?.includes("シークレット"))).toBe(false);
+});
+
+test("「新規プロジェクト…」はファイルメニューにある。フォルダの選択画面を開くので「…」で終える", () => {
+  expect(items(build()[1]).some((item) => item.label === "新規プロジェクト…")).toBe(true);
+});
+
+test("「プロジェクトを削除…」はファイルメニューにあり、最後の 1 つのときは押せない", () => {
+  const find = (menu: ReturnType<typeof build>) =>
+    items(menu[1]).find((item) => item.label === "プロジェクトを削除…");
+
+  expect(find(build())?.enabled).toBe(true);
+  expect(find(build(true, false, false))?.enabled).toBe(false);
+  expect(find(build())?.accelerator).toBeUndefined(); // 取り消せない操作に、近道は付けない
 });

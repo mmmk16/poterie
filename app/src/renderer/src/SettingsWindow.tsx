@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LlmSettings, Settings } from "../../core/types";
+import { followProjects } from "../../core/projects";
 import { GeneralPane } from "./GeneralPane";
-import { ListEditor } from "./ListEditor";
+import { ProjectsPane } from "./ProjectsPane";
 import { useAppState } from "./useAppState";
 
-const BLOCKED_POLL_MS = 3000;
 const PANE_KEY = "settings-pane";
 
-type Pane = "general" | "permissions" | "llm";
+type Pane = "general" | "projects" | "llm";
 const PANES: { id: Pane; label: string }[] = [
   { id: "general", label: "一般" },
-  { id: "permissions", label: "許可" },
+  { id: "projects", label: "プロジェクト" },
   { id: "llm", label: "推論サーバ" },
 ];
 
@@ -33,13 +33,12 @@ function rememberedPane(): Pane {
   }
 }
 
-/** 設定ウィンドウ。許可（フォルダと宛先）と推論サーバの設定を見て、変える。反映はコアの再起動で行う。 */
+/** 設定ウィンドウ。プロジェクト（許可）と推論サーバの設定を見て、変える。反映はコアの再起動で行う。 */
 export function SettingsWindow() {
-  const { core } = useAppState();
+  const { core, projects } = useAppState();
   const [pane, setPane] = useState<Pane>(rememberedPane);
   const [saved, setSaved] = useState<Settings | null>(null); // config.toml にある値
   const [draft, setDraft] = useState<Settings | null>(null); // 画面で編集中の値
-  const [blocked, setBlocked] = useState<string[]>([]);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const restarting = useRef(false);
@@ -78,22 +77,16 @@ export function SettingsWindow() {
     };
   }, [running]);
 
-  // 塞がれた宛先は、拒否の記録に出るまで数秒遅れる。開いている間は読み直す。
-  // 設定の値は読み直さない。編集中の内容が消えてしまう。
+  // メイン画面でプロジェクトが足されたり消されたりしたら（再起動なしで変わる）、編集中の内容を保ったまま合わせる。
+  const projectIds = projects.map((project) => project.id).join(" ");
+  const before = useRef(projects);
   useEffect(() => {
-    if (!running) return;
-    let active = true;
-    async function load() {
-      const hosts = await window.poterie.getBlockedHosts();
-      if (active && hosts.ok) setBlocked(hosts.value);
-    }
-    void load();
-    const timer = setInterval(() => void load(), BLOCKED_POLL_MS);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [running]);
+    if (saved === null || !running) return;
+    const previous = before.current;
+    before.current = projects;
+    setSaved(followProjects(saved, saved, previous, projects));
+    setDraft((draft) => draft && followProjects(draft, saved, previous, projects));
+  }, [projectIds, saved === null, running]);
 
   const toolbar = (
     <header className="pane-bar">
@@ -139,7 +132,6 @@ export function SettingsWindow() {
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
   const update = (change: Partial<Settings>) => setDraft({ ...draft, ...change });
   const updateLlm = (change: Partial<LlmSettings>) => update({ llm: { ...draft.llm, ...change } });
-  const notAllowedYet = blocked.filter((host) => !draft.allowed_hosts.includes(host));
 
   async function apply() {
     if (draft === null) return;
@@ -151,11 +143,18 @@ export function SettingsWindow() {
       return;
     }
     if (result.value === "cancelled") return;
+    // 新しいプロジェクトの id はコアが振る。再起動のあと、稼働中になったら読み直す。
     setSaved(draft);
     if (result.value === "restarting") {
       restarting.current = true;
       setMessage("コアを起動し直しています…");
     } else {
+      // コアは動いたままなので、いま読み直す。新しいプロジェクトに振られた id を受け取るため。
+      const fresh = await window.poterie.getSettings();
+      if (fresh.ok) {
+        setSaved(fresh.value);
+        setDraft(fresh.value);
+      }
       setMessage("保存しました。端末で動かしているコアを、手で起動し直してください。");
     }
   }
@@ -164,56 +163,12 @@ export function SettingsWindow() {
     <div className="settings">
       {toolbar}
       <section className="pane">
-        {pane === "permissions" ? (
-          <>
-            <h2>触れてよいフォルダ</h2>
-            <ListEditor
-              items={draft.folders}
-              onChange={(folders) => update({ folders })}
-              empty="フォルダがありません"
-              addTip="フォルダを追加"
-              removeTip="選択したフォルダを削除"
-              pick={window.poterie.pickFolder}
-            />
-            <p className="secondary">
-              ここにあるフォルダだけを、ツールが読み書きできます。最初のフォルダが作業の起点になります。
-            </p>
-
-            <h2>出てよい宛先</h2>
-            <ListEditor
-              items={draft.allowed_hosts}
-              onChange={(allowed_hosts) => update({ allowed_hosts })}
-              empty="宛先がありません"
-              addTip="宛先を追加"
-              removeTip="選択した宛先を削除"
-              placeholder="pypi.org"
-            />
-            <p className="secondary">
-              ここにある宛先にだけ、コンテナから HTTP と HTTPS で接続できます。「.github.com」のように先頭に「.」を付けると、サブドメインも含みます。
-            </p>
-
-            {notAllowedYet.length > 0 && (
-              <>
-                <h2>塞がれた宛先</h2>
-                <div className="table">
-                  <ul>
-                    {notAllowedYet.map((host) => (
-                      <li key={host} className="row with-action">
-                        <span>{host}</span>
-                        <button
-                          className="push"
-                          onClick={() => update({ allowed_hosts: [...draft.allowed_hosts, host] })}
-                        >
-                          許可
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <p className="secondary">コアを起動してから、接続を拒まれた宛先です。</p>
-              </>
-            )}
-          </>
+        {pane === "projects" ? (
+          <ProjectsPane
+            projects={draft.projects}
+            onChange={(projects) => update({ projects })}
+            running={running}
+          />
         ) : (
           <>
             <div className="form">
@@ -320,7 +275,7 @@ function SlidersIcon() {
   );
 }
 
-/** 「許可」を表す記号（盾）。 */
+/** 「プロジェクト」を表す記号（盾）。プロジェクトごとに許すことを決める。 */
 function ShieldIcon() {
   return (
     <svg {...ICON}>
@@ -343,6 +298,6 @@ function ChipIcon() {
 
 const PANE_ICONS: Record<Pane, ReactNode> = {
   general: <SlidersIcon />,
-  permissions: <ShieldIcon />,
+  projects: <ShieldIcon />,
   llm: <ChipIcon />,
 };

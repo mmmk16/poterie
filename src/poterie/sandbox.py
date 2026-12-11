@@ -22,19 +22,12 @@ from poterie.files import write_atomically
 IMAGE = "poterie-toolbox"
 RELAY_IMAGE = "caddy:2"
 PROXY_IMAGE = "ubuntu/squid"
-TOOL = "poterie-toolbox"
-RELAY = "poterie-relay"
-PROXY = "poterie-proxy"
-INNER = "poterie-inner"
-OUTER = "poterie-outer"
+SCRATCH = "/home/poterie"  # フォルダのないプロジェクトが作業する場所。コンテナの中にあり、消すと一緒に消える
 MEMORY_LIMIT = "2g"
 PIDS_LIMIT = "512"
 PROXY_WAIT_TRIES = 40
 PROXY_WAIT_INTERVAL = 0.5
 FALLBACK_DOCKER = "/usr/local/bin/docker"  # アプリから起動されると PATH が通っていないことがある
-
-# ツール用コンテナの中から、出口の中継に繋がるかを確かめる。
-PROXY_PROBE = f"import socket; socket.create_connection(('{PROXY}', {egress.PROXY_PORT}), 2)"
 
 
 class DockerError(Exception):
@@ -84,7 +77,10 @@ def _connect(url: str, token: str) -> Executor:
 
 
 class Sandbox:
-    """ツール用コンテナと中継コンテナの組。全チャットで 1 組を共有する。"""
+    """ツール用コンテナと中継コンテナの組。プロジェクトごとに 1 組を立てる。
+
+    name は、コンテナとネットワークの名前の頭に付ける。組どうしが混ざらないようにする。
+    """
 
     def __init__(
         self,
@@ -92,6 +88,7 @@ class Sandbox:
         token: str,
         allowed_hosts: Sequence[str] = (),
         proxy_config: Path | None = None,
+        name: str = "poterie",
         runner: Runner = run_docker,
         connect: Callable[[str, str], Executor] = _connect,
     ):
@@ -99,6 +96,11 @@ class Sandbox:
         self._token = token
         self._allowed_hosts = allowed_hosts
         self._proxy_config = proxy_config
+        self._tool = f"{name}-toolbox"
+        self._relay = f"{name}-relay"
+        self._proxy = f"{name}-proxy"
+        self._inner = f"{name}-inner"
+        self._outer = f"{name}-outer"
         self._run = runner
         self._connect = connect
 
@@ -125,7 +127,10 @@ class Sandbox:
 
     def stop(self) -> None:
         """コンテナとネットワークを消す。もともと無くても構わない。"""
-        for args in (["rm", "-f", TOOL, RELAY, PROXY], ["network", "rm", INNER, OUTER]):
+        for args in (
+            ["rm", "-f", self._tool, self._relay, self._proxy],
+            ["network", "rm", self._inner, self._outer],
+        ):
             try:
                 self._run(args)
             except DockerError:
@@ -135,43 +140,45 @@ class Sandbox:
         """出口の中継が拒んだ宛先を返す。コンテナを立ててからの分。"""
         if not self._allowed_hosts:
             return []
-        return egress.blocked_hosts(self._run(["logs", PROXY], merge=True))
+        return egress.blocked_hosts(self._run(["logs", self._proxy], merge=True))
 
     def _published_address(self) -> str:
-        lines = self._run(["port", RELAY, f"{toolbox.PORT}/tcp"]).split()
+        lines = self._run(["port", self._relay, f"{toolbox.PORT}/tcp"]).split()
         if not lines:
             raise DockerError("中継コンテナの公開ポートを読み取れない。")
         return lines[0]
 
     def _create(self, proxy_settings: str | None) -> None:
-        self._run(["network", "create", "--internal", INNER])
-        self._run(["network", "create", OUTER])
+        self._run(["network", "create", "--internal", self._inner])
+        self._run(["network", "create", self._outer])
         if proxy_settings:
             self._create_proxy(proxy_settings)
         self._create_tool(use_proxy=bool(proxy_settings))
         self._run(
-            ["run", "-d", "--name", RELAY, "--network", OUTER]
+            ["run", "-d", "--name", self._relay, "--network", self._outer]
             + ["-p", f"127.0.0.1::{toolbox.PORT}", RELAY_IMAGE]
             + ["caddy", "reverse-proxy", "--from", f":{toolbox.PORT}"]
-            + ["--to", f"{TOOL}:{toolbox.PORT}"]
+            + ["--to", f"{self._tool}:{toolbox.PORT}"]
         )
-        self._run(["network", "connect", INNER, RELAY])
+        self._run(["network", "connect", self._inner, self._relay])
 
     def _create_proxy(self, settings: str) -> None:
         """出口の中継を立てる。外側のネットワークで起動し、内側にも繋ぐ。"""
         write_atomically(self._proxy_config, settings)
         mount = f"{self._proxy_config}:{egress.CONFIG_PATH_IN_CONTAINER}:ro"
-        self._run(["run", "-d", "--name", PROXY, "--network", OUTER, "-v", mount, PROXY_IMAGE])
-        self._run(["network", "connect", INNER, PROXY])
+        self._run(
+            ["run", "-d", "--name", self._proxy, "--network", self._outer, "-v", mount, PROXY_IMAGE]
+        )
+        self._run(["network", "connect", self._inner, self._proxy])
 
     def _create_tool(self, use_proxy: bool) -> None:
         mounts = [word for folder in self._folders for word in ("-v", f"{folder}:{folder}")]
-        address = f"http://{PROXY}:{egress.PROXY_PORT}"
+        address = f"http://{self._proxy}:{egress.PROXY_PORT}"
         # 大文字と小文字の両方を渡す。どちらを読むかは道具によって違う。
         names = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy") if use_proxy else ()
         proxy = [word for name in names for word in ("-e", f"{name}={address}")]
         self._run(
-            ["run", "-d", "--name", TOOL, "--network", INNER]
+            ["run", "-d", "--name", self._tool, "--network", self._inner]
             + ["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
             # --init は、親を失ったプロセスの後始末のため。残りは暴走したコマンドの歯止め。
             + ["--init", "--memory", MEMORY_LIMIT, "--pids-limit", PIDS_LIMIT]
@@ -179,14 +186,16 @@ class Sandbox:
             + ["-e", toolbox.TOKEN_VARIABLE]
             + proxy
             + mounts
-            + ["-w", str(self._folders[0]), IMAGE],
+            + ["-w", str(self._folders[0]) if self._folders else SCRATCH, IMAGE],
             env={toolbox.TOKEN_VARIABLE: self._token},
         )
 
     def _wait_for_proxy(self, executor: Executor) -> None:
         """出口の中継が待ち受けを始めるまで待つ。始める前の通信が失敗に見えないようにする。"""
+        # ツール用コンテナの中から、出口の中継に繋がるかを確かめる。
+        probe = f"import socket; socket.create_connection(('{self._proxy}', {egress.PROXY_PORT}), 2)"
         for _ in range(PROXY_WAIT_TRIES):
-            if executor.run(["python", "-c", PROXY_PROBE], timeout=5).exit_code == 0:
+            if executor.run(["python", "-c", probe], timeout=5).exit_code == 0:
                 return
             time.sleep(PROXY_WAIT_INTERVAL)
         raise DockerError("出口の中継（Squid）が待ち受けを始めなかった。")

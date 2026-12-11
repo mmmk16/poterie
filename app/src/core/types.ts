@@ -11,6 +11,27 @@ export interface Chat {
   state: ChatState;
   note: string;
   updated_at: string;
+  /** シークレットなプロジェクトのチャット。記録はコアのメモリにだけあり、削除するかコアを止めると消える。 */
+  secret: boolean;
+  /** 属するプロジェクトの id。作ったあとは変わらない。 */
+  project_id: string;
+}
+
+/** プロジェクトの定義。設定画面で編集する形。新しく足したものは、id が空。 */
+export interface ProjectSettings {
+  id: string;
+  name: string;
+  /** モデルが触れてよいフォルダ。最初のものが作業の起点になる。 */
+  folders: string[];
+  /** コンテナから出てよい宛先。 */
+  allowed_hosts: string[];
+  /** シークレット。このプロジェクトのチャットは、記録に残らない。作るときに決め、あとから変えられない。 */
+  secret: boolean;
+}
+
+/** コアが動かしているプロジェクト。note は、ツールが使えない理由（使えるなら空）。 */
+export interface Project extends ProjectSettings {
+  note: string;
 }
 
 export interface Message {
@@ -65,8 +86,7 @@ export interface LlmSettings {
 
 /** 設定画面で扱う項目。config.toml の一部。 */
 export interface Settings {
-  folders: string[];
-  allowed_hosts: string[];
+  projects: ProjectSettings[];
   llm: LlmSettings;
 }
 
@@ -87,7 +107,7 @@ export interface CoreStatus {
 export interface AppState {
   core: CoreStatus;
   chats: Chat[];
-  toolboxNote: string;
+  projects: Project[];
   llmNote: string;
 }
 
@@ -99,7 +119,8 @@ export interface PoterieApi {
   getState(): Promise<AppState>;
   onState(listener: (state: AppState) => void): () => void;
   getChat(id: number): Promise<Result<ChatDetail>>;
-  createChat(message: string): Promise<Result<number>>;
+  /** project のプロジェクトに作る。記録に残すかどうかは、プロジェクトが決める。 */
+  createChat(message: string, project: string): Promise<Result<number>>;
   sendMessage(id: number, message: string): Promise<Result<number>>;
   /** 作業を中止する。止まるまでに少しかかることがある。 */
   stopChat(id: number): Promise<Result<number>>;
@@ -110,16 +131,25 @@ export interface PoterieApi {
   getLoginItem(): Promise<LoginItem>;
   /** 「ログイン時に開く」を変え、変わったあとの設定を返す。 */
   setOpenAtLogin(value: boolean): Promise<LoginItem>;
-  getBlockedHosts(): Promise<Result<string[]>>;
+  /** そのプロジェクトで、コアを起動してから塞がれた宛先。 */
+  getBlockedHosts(project: string): Promise<Result<string[]>>;
   /** macOS の選択画面を出す。やめたら null。 */
   pickFolder(): Promise<string | null>;
   pickModel(current: string): Promise<string | null>;
   setOpenChat(id: number | null): void;
   onOpenChat(listener: (id: number) => void): () => void;
-  /** メニューの「新規チャット」が選ばれた。 */
-  onNewChat(listener: () => void): () => void;
+  /** 「新規チャット」が選ばれた。project があれば、そのプロジェクトに作る（プロジェクトの行のメニューから）。 */
+  onNewChat(listener: (project?: string) => void): () => void;
   /** メニューの「中止」が選ばれた。 */
   onStopRequested(listener: () => void): () => void;
+  /** フォルダの選択画面を出し、選ばれたフォルダに触れてよいプロジェクトを足す。 */
+  addProject(): void;
+  /** プロジェクトが足された。 */
+  onProjectAdded(listener: (id: string) => void): () => void;
+  /** プロジェクトの行の右クリックメニュー（「新規チャット」「削除…」）を出す。 */
+  showProjectMenu(id: string): void;
+  /** いまのプロジェクト（新しいチャットを作る先）を伝える。メニューバーの「プロジェクトを削除…」の対象になる。 */
+  setCurrentProject(id: string): void;
   /** 一覧の行の右クリックメニュー（「削除…」）を出す。 */
   showChatMenu(id: number): void;
   /** チャットが削除された。 */

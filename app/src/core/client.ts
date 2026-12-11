@@ -1,7 +1,14 @@
 /** コアの HTTP API を呼ぶ。トークンを持つので、メインプロセスだけで使う。 */
 
 import type { Connection } from "./connection";
-import type { Availability, Chat, ChatDetail, Settings } from "./types";
+import type {
+  Availability,
+  Chat,
+  ChatDetail,
+  Project,
+  ProjectSettings,
+  Settings,
+} from "./types";
 
 /** コアに繋げない。動いていないか、起動の途中。 */
 export class CoreUnavailable extends Error {
@@ -37,12 +44,27 @@ export class CoreClient {
     return this.request("GET", "/chats");
   }
 
+  listProjects(): Promise<Project[]> {
+    return this.request("GET", "/projects");
+  }
+
+  /** プロジェクトを足す。コアを起動し直さなくても、すぐに使える。宛先は、あとから設定で足す。secret は、あとから変えられない。 */
+  createProject(name: string, folders: string[], secret: boolean): Promise<ProjectSettings> {
+    return this.request("POST", "/projects", { name, folders, secret });
+  }
+
+  /** プロジェクトを、チャットと覚え書きごと消す。取り消せない。コアを起動し直さなくてよい。 */
+  deleteProject(id: string): Promise<unknown> {
+    return this.request("DELETE", `/projects/${encodeURIComponent(id)}`);
+  }
+
   getChat(id: number): Promise<ChatDetail> {
     return this.request("GET", `/chats/${id}`);
   }
 
-  async createChat(message: string): Promise<number> {
-    return (await this.request<{ id: number }>("POST", "/chats", { message })).id;
+  /** project のプロジェクトに作る。記録に残すかどうかは、プロジェクトが決める。 */
+  async createChat(message: string, project = "default"): Promise<number> {
+    return (await this.request<{ id: number }>("POST", "/chats", { message, project })).id;
   }
 
   async sendMessage(id: number, message: string): Promise<number> {
@@ -58,10 +80,6 @@ export class CoreClient {
     return (await this.request<{ id: number }>("DELETE", `/chats/${id}`)).id;
   }
 
-  toolbox(): Promise<Availability> {
-    return this.request("GET", "/toolbox");
-  }
-
   llm(): Promise<Availability> {
     return this.request("GET", "/llm");
   }
@@ -75,9 +93,10 @@ export class CoreClient {
     return this.request("PUT", "/settings", settings);
   }
 
-  /** コアを起動してから、出口の中継に拒まれた宛先。 */
-  async blockedHosts(): Promise<string[]> {
-    return (await this.request<{ hosts: string[] }>("GET", "/toolbox/blocked")).hosts;
+  /** そのプロジェクトで、コアを起動してから出口の中継に拒まれた宛先。 */
+  async blockedHosts(project: string): Promise<string[]> {
+    const path = `/toolbox/blocked?project=${encodeURIComponent(project)}`;
+    return (await this.request<{ hosts: string[] }>("GET", path)).hosts;
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

@@ -38,6 +38,39 @@ export function shouldNotify(chat: Chat, view: View): boolean {
   return !(view.focused && view.openChatId === chat.id);
 }
 
+/**
+ * 通知に載せる文。シークレットのチャットは、題名も中身も載せない。通知センターに残るため。
+ * stateLabel は「完了」「質問待ち」などの、状態の呼び名。
+ */
+export function notice(chat: Chat, stateLabel: string): { title: string; body: string } {
+  if (chat.secret) return { title: "シークレットチャット", body: stateLabel };
+  return { title: chat.title, body: chat.note ? `${stateLabel}：${chat.note}` : stateLabel };
+}
+
+/**
+ * コアを再起動すると失うものを、確かめの画面の文にする。失うものがなければ null。
+ * 作業中のチャットは中断され、シークレットのチャットは消える。
+ */
+export function restartWarning(chats: Chat[]): { message: string; detail: string } | null {
+  const working = workingCount(chats);
+  const secrets = chats.filter((chat) => chat.secret).length;
+  if (working === 0 && secrets === 0) return null;
+  const counts = [
+    working > 0 ? `作業中のチャットが ${working} 件` : "",
+    secrets > 0 ? `シークレットチャットが ${secrets} 件` : "",
+  ];
+  const details = [
+    working > 0
+      ? "コアを再起動すると、作業は中断されます。中断したチャットは、次の発言で続きから再開できます。"
+      : "",
+    secrets > 0 ? "シークレットチャットは、再起動すると消えます。元に戻せません。" : "",
+  ];
+  return {
+    message: `${counts.filter(Boolean).join("、")}あります`,
+    detail: details.filter(Boolean).join("\n"),
+  };
+}
+
 export function workingCount(chats: Chat[]): number {
   return chats.filter((chat) => chat.state === "working").length;
 }

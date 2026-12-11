@@ -154,12 +154,97 @@ input[type="checkbox"] {
 .sidebar-top button {
   -webkit-app-region: no-drag;
 }
+/* シークレットの印。一覧の行の頭と、題名の帯に出す。 */
+.secret-row-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  margin-right: -3px;
+  color: var(--secondary);
+}
+.secret-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--fill);
+  color: var(--secondary);
+  font-size: 11px;
+  -webkit-app-region: no-drag;
+}
+/* プロジェクトとチャットの一覧。プロジェクトの行の下に、そのチャットを字下げして並べる。 */
 .sidebar ul {
   list-style: none;
   margin: 0;
-  padding: 0 10px 10px;
+  padding: 0;
+}
+.sidebar .outline {
   flex: 1;
   overflow-y: auto;
+  padding: 0 10px 10px;
+}
+.outline > li {
+  margin-bottom: 6px;
+}
+.project-row {
+  height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+}
+.project-toggle {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 0 4px;
+  text-align: left;
+  color: var(--secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+}
+.project-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* 新しいチャットを作る先のプロジェクト。 */
+.project-row.target .project-toggle {
+  color: var(--text);
+}
+.triangle {
+  flex: none;
+  transition: transform 0.12s;
+}
+.triangle.open {
+  transform: rotate(90deg);
+}
+/* プロジェクトごとの「新規チャット」。行に重ねたときと、キーボードで来たときに出す。 */
+.add-chat {
+  flex: none;
+  width: 22px;
+  height: 20px;
+  opacity: 0;
+}
+.project-row:hover .add-chat,
+.add-chat:focus-visible {
+  opacity: 1;
+}
+.outline ul .chat-row {
+  padding-left: 18px;
+}
+.no-chats {
+  padding: 3px 18px;
+  color: var(--tertiary);
+  font-size: 11px;
 }
 .chat-row {
   width: 100%;
@@ -212,6 +297,11 @@ input[type="checkbox"] {
   padding: 0 20px;
   border-bottom: 1px solid var(--separator);
   -webkit-app-region: drag;
+}
+.titlebar-project {
+  margin-left: 8px;
+  color: var(--secondary);
+  font-weight: 400;
 }
 .titlebar-title {
   flex: 1;
@@ -536,6 +626,34 @@ input[type="checkbox"] {
 .pane p.secondary {
   font-size: 11px;
   margin: 6px 0 0;
+}
+/* 「プロジェクト」ペイン。左でプロジェクトを選び、右でその中身を変える。 */
+.projects {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.project-list {
+  flex: none;
+  width: 150px;
+}
+.project-list ul {
+  max-height: 300px;
+  min-height: 160px;
+}
+.project-detail {
+  flex: 1;
+  min-width: 0;
+}
+.project-detail .form input[type="text"] {
+  width: 100%;
+}
+.pane p.caution {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--warning);
+  font-size: 11px;
 }
 /* 表。行を選び、下の四角いボタン（＋と−）で足す・除く。 */
 .table {
