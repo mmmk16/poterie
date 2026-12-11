@@ -1,5 +1,5 @@
+import { MarkdownText } from "./MarkdownText";
 import { useEffect, useRef, useState, type UIEvent } from "react";
-import Markdown from "react-markdown";
 import { timeline, type TimelineItem } from "../../core/timeline";
 import type { ChatDetail } from "../../core/types";
 import { Composer } from "./Composer";
@@ -120,10 +120,9 @@ function Item({ item }: { item: TimelineItem }) {
     );
   }
   if (item.kind === "user") return <div className="message user">{item.text}</div>;
-  // モデルの出力は信頼しない。react-markdown は生の HTML を描かない。
   return (
     <div className="message assistant">
-      <Markdown>{item.text}</Markdown>
+      <MarkdownText text={item.text} />
     </div>
   );
 }
