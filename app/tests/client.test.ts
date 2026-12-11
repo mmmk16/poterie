@@ -63,6 +63,23 @@ test("推論サーバとコンテナの様子を取りに行く", async () => {
   ]);
 });
 
+test("設定の取得と保存、塞がれた宛先", async () => {
+  const { calls, fetcher } = fakeFetch(200, { folders: ["/work"], hosts: ["example.com"] });
+  const client = new CoreClient(connected, fetcher);
+
+  const settings = await client.getSettings();
+  await client.saveSettings(settings);
+  const blocked = await client.blockedHosts();
+
+  expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual([
+    "GET http://127.0.0.1:4321/settings",
+    "PUT http://127.0.0.1:4321/settings",
+    "GET http://127.0.0.1:4321/toolbox/blocked",
+  ]);
+  expect(JSON.parse(String(calls[1].init.body))).toEqual(settings);
+  expect(blocked).toEqual(["example.com"]);
+});
+
 test("コアが断ったら、その理由を持つ CoreError", async () => {
   const { fetcher } = fakeFetch(409, { detail: "まだ作業中。" });
 

@@ -1,9 +1,11 @@
 /** レンダラからの依頼を受け、コアへ渡す。トークンはここから先へ出さない。 */
 
-import { ipcMain } from "electron";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
+import { dialog, ipcMain, type OpenDialogOptions } from "electron";
 import { CHANNELS } from "../core/channels";
 import type { CoreClient } from "../core/client";
-import type { AppState, Result } from "../core/types";
+import type { AppState, ApplyOutcome, Result, Settings } from "../core/types";
 
 /** 失敗を値に直す。IPC は例外の文面に前置きを付けるので、そのままでは人間に見せにくい。 */
 async function settle<T>(work: Promise<T>): Promise<Result<T>> {
@@ -14,12 +16,21 @@ async function settle<T>(work: Promise<T>): Promise<Result<T>> {
   }
 }
 
-export function registerIpc(
-  client: CoreClient,
-  getState: () => AppState,
-  setOpenChat: (id: number | null) => void,
-): void {
-  ipcMain.handle(CHANNELS.getState, () => getState());
+/** macOS の選択画面を出し、選ばれたパスを返す。やめたら null。 */
+async function pick(options: OpenDialogOptions): Promise<string | null> {
+  const chosen = await dialog.showOpenDialog(options);
+  return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+}
+
+export interface IpcActions {
+  getState(): AppState;
+  setOpenChat(id: number | null): void;
+  /** 設定を保存してコアを起動し直す。値が誤っていれば、理由を持つ例外。 */
+  applySettings(settings: Settings): Promise<ApplyOutcome>;
+}
+
+export function registerIpc(client: CoreClient, actions: IpcActions): void {
+  ipcMain.handle(CHANNELS.getState, () => actions.getState());
   ipcMain.handle(CHANNELS.getChat, (_event, id: number) => settle(client.getChat(Number(id))));
   ipcMain.handle(CHANNELS.createChat, (_event, message: string) =>
     settle(client.createChat(String(message))),
@@ -28,6 +39,26 @@ export function registerIpc(
     settle(client.sendMessage(Number(id), String(message))),
   );
   ipcMain.on(CHANNELS.setOpenChat, (_event, id: number | null) =>
-    setOpenChat(id === null ? null : Number(id)),
+    actions.setOpenChat(id === null ? null : Number(id)),
+  );
+
+  // 設定。値の検証はコアが行うので、ここでは受けたものをそのまま渡す。
+  ipcMain.handle(CHANNELS.getSettings, () => settle(client.getSettings()));
+  ipcMain.handle(CHANNELS.applySettings, (_event, settings: Settings) =>
+    settle(actions.applySettings(settings)),
+  );
+  ipcMain.handle(CHANNELS.getBlockedHosts, () => settle(client.blockedHosts()));
+  ipcMain.handle(CHANNELS.pickFolder, () =>
+    pick({ title: "触れてよいフォルダを選ぶ", properties: ["openDirectory", "createDirectory"] }),
+  );
+  // モデルは ~/.lmstudio のような隠しフォルダにあることが多いので、隠しファイルも見せる。
+  ipcMain.handle(CHANNELS.pickModel, (_event, current: string) =>
+    pick({
+      title: "モデルファイル（GGUF）を選ぶ",
+      // 手で書いた設定は「~/…」のことがある。選択画面は ~ を解さないので、ホームに直す。
+      defaultPath: current ? dirname(String(current).replace(/^~(?=\/)/, homedir())) : undefined,
+      properties: ["openFile", "showHiddenFiles"],
+      filters: [{ name: "GGUF", extensions: ["gguf"] }],
+    }),
   );
 }

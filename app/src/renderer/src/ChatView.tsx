@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { timeline, type TimelineItem } from "../../core/timeline";
 import type { ChatDetail } from "../../core/types";
-import type { Selection } from "./App";
 import { Composer } from "./Composer";
 import { STATE_LABELS } from "./labels";
 
 const POLL_MS = 1000;
 
 interface Props {
-  selection: Selection;
+  /** 番号ならそのチャット、"new" なら新しいチャットの入力。 */
+  selection: number | "new";
   /** コアが稼働中か。 */
   ready: boolean;
   onCreated(id: number): void;
@@ -25,7 +25,7 @@ export function ChatView({ selection, ready, onCreated }: Props) {
     if (selection === "new") return;
     let active = true;
     async function load() {
-      const result = await window.poterie.getChat(selection as number);
+      const result = await window.poterie.getChat(Number(selection));
       if (!active) return;
       if (result.ok) setChat(result.value);
       setError(result.ok ? "" : result.error);

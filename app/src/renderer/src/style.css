@@ -1,28 +1,28 @@
+/*
+ * 見た目は Apple の HIG に合わせる。
+ * - 色は用途の決まったシステムの色を使い、利用者が選んだアクセントカラーに従う。
+ * - 文字は macOS の本文と同じ 13px のシステムフォント。
+ * - 部品（ボタン、入力欄、表）は macOS の標準の形に寄せる。
+ */
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --side: #f4f3f0;
-  --line: #dddad3;
-  --text: #22201c;
-  --muted: #77726a;
-  --accent: #b4532a;
-  --user: #efece6;
-  --code: #f1efea;
-  --warn: #fff3d6;
-  --bad: #fbe3df;
+  --accent: AccentColor;
+  --on-accent: AccentColorText;
+  --text: CanvasText;
+  --secondary: color-mix(in srgb, CanvasText 55%, transparent);
+  --tertiary: color-mix(in srgb, CanvasText 28%, transparent);
+  --separator: color-mix(in srgb, CanvasText 12%, transparent);
+  --content: Canvas; /* 本文の背景 */
+  --control: color-mix(in srgb, CanvasText 6%, Canvas); /* 部品の面 */
+  --fill: color-mix(in srgb, CanvasText 8%, transparent); /* 選択や吹き出しの面 */
+  --window: color-mix(in srgb, CanvasText 7%, Canvas); /* 設定ウィンドウの背景 */
+  --red: #d70015;
+  --warning: color-mix(in srgb, #ffcc00 22%, Canvas);
+  --failure: color-mix(in srgb, #ff3b30 16%, Canvas);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1d1c1a;
-    --side: #262523;
-    --line: #3a3835;
-    --text: #e9e6df;
-    --muted: #9a958b;
-    --accent: #e08a5f;
-    --user: #302e2b;
-    --code: #2b2a27;
-    --warn: #4a3d17;
-    --bad: #51231d;
+    --red: #ff6961;
   }
 }
 * {
@@ -35,54 +35,144 @@ body,
   margin: 0;
 }
 body {
-  background: var(--bg);
   color: var(--text);
-  font: 14px/1.6 -apple-system, "Hiragino Sans", sans-serif;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  cursor: default;
+  user-select: none;
+}
+/* メインウィンドウはサイドバーを半透明にするので、背景を塗らない。 */
+html[data-window="settings"] body {
+  background: var(--window);
 }
 button,
+input,
 textarea {
   font: inherit;
   color: inherit;
 }
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}
+.secondary {
+  color: var(--secondary);
+}
+.error {
+  color: var(--red);
+}
+
+/* ---- 部品 ---- */
+
+/* 標準のボタン（プッシュボタン）。default は、その画面でいちばん選ばれそうな操作。 */
+.push {
+  flex: none;
+  height: 22px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--control);
+  box-shadow:
+    0 0 0 0.5px var(--tertiary),
+    0 1px 1px rgb(0 0 0 / 8%);
+}
+.push:active:not(:disabled) {
+  filter: brightness(0.92);
+}
+.push.default {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 12%);
+}
+.push:disabled {
+  opacity: 0.45;
+}
+/* 記号だけのボタン。 */
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+}
+.icon-button:hover {
+  background: var(--fill);
+}
+input[type="text"],
+input[type="number"],
+textarea {
+  border: 0;
+  border-radius: 5px;
+  background: var(--content);
+  box-shadow: 0 0 0 0.5px var(--tertiary) inset, 0 0 0 0.5px var(--tertiary);
+  padding: 3px 7px;
+  user-select: text;
+}
+input[type="text"]:focus,
+input[type="number"]:focus,
+textarea:focus {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 0;
+}
+::placeholder {
+  color: var(--tertiary);
+}
+input[type="checkbox"] {
+  accent-color: var(--accent);
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
+}
+
+/* ---- メインウィンドウ ---- */
+
 .app {
   display: flex;
   height: 100%;
 }
 .sidebar {
-  width: 260px;
+  width: 250px;
   flex: none;
-  background: var(--side);
-  border-right: 1px solid var(--line);
-  padding: 12px 8px;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--separator);
+}
+/* ウィンドウの上の帯。信号機のボタンの右に、記号のボタンを置く。つかんで動かせる。 */
+.sidebar-top {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
+  -webkit-app-region: drag;
+}
+.sidebar-top button {
+  -webkit-app-region: no-drag;
 }
 .sidebar ul {
   list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: 0 10px 10px;
+  flex: 1;
+  overflow-y: auto;
 }
-.new-chat,
 .chat-row {
   width: 100%;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  padding: 8px 10px;
-  text-align: left;
-  cursor: pointer;
-}
-.new-chat {
-  border: 1px solid var(--line);
-}
-.chat-row {
+  height: 28px;
   display: flex;
   align-items: center;
   gap: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  padding: 0 8px;
+  text-align: left;
 }
-.chat-row:hover,
-.new-chat:hover,
 .chat-row.selected {
-  background: var(--user);
+  background: var(--fill);
 }
 .chat-title {
   flex: 1;
@@ -93,28 +183,48 @@ textarea {
 .badge {
   flex: none;
   font-size: 11px;
-  color: var(--muted);
+  color: var(--secondary);
 }
 .badge.working {
   color: var(--accent);
 }
 .badge.failed,
 .badge.interrupted {
-  color: #c0392b;
+  color: var(--red);
 }
 .main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  background: var(--content);
+}
+/* ウィンドウの題名。開いているチャットの題名を出す。 */
+.titlebar {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 20px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--separator);
+  -webkit-app-region: drag;
+}
+/* サイドバーを隠したときは、信号機のボタンのぶん題名を右へ寄せる。 */
+.sidebar-hidden .titlebar {
+  padding-left: 86px;
 }
 .banner {
-  padding: 8px 16px;
-  background: var(--warn);
-  border-bottom: 1px solid var(--line);
+  padding: 8px 20px;
+  background: var(--warning);
+  border-bottom: 1px solid var(--separator);
+  user-select: text;
 }
 .banner.failed {
-  background: var(--bad);
+  background: var(--failure);
 }
 .banner div {
   white-space: pre-wrap;
@@ -122,58 +232,68 @@ textarea {
 .banner pre {
   margin: 6px 0 0;
   white-space: pre-wrap;
-  font-size: 12px;
+  font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
 }
 .timeline {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: 16px 20px;
+  user-select: text;
 }
-.timeline > * {
-  max-width: 760px;
+.timeline > *,
+.composer > * {
+  max-width: 720px;
   margin-left: auto;
   margin-right: auto;
 }
 .message {
-  margin-top: 14px;
-  margin-bottom: 14px;
+  margin-top: 12px;
+  margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
 .message.user {
-  background: var(--user);
+  background: var(--fill);
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 8px 12px;
   white-space: pre-wrap;
 }
 .message.assistant pre,
 .operation pre {
-  background: var(--code);
+  background: var(--control);
   border-radius: 6px;
-  padding: 10px 12px;
+  padding: 8px 10px;
   overflow-x: auto;
-  font: 12px/1.5 ui-monospace, Menlo, monospace;
+  font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
 }
 .message.assistant code {
-  font: 12px ui-monospace, Menlo, monospace;
+  font: 12px ui-monospace, "SF Mono", Menlo, monospace;
 }
 .message.assistant a {
   color: var(--accent);
 }
+.message.assistant h1 {
+  font-size: 20px;
+}
+.message.assistant h2 {
+  font-size: 16px;
+}
+.message.assistant h3 {
+  font-size: 14px;
+}
 .operation {
-  margin-top: 6px;
-  margin-bottom: 6px;
-  color: var(--muted);
-  font-size: 13px;
+  margin-top: 4px;
+  margin-bottom: 4px;
+  color: var(--secondary);
+  font-size: 12px;
 }
 .operation summary {
-  cursor: pointer;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 .operation.failed summary {
-  color: #c0392b;
+  color: var(--red);
 }
 .operation pre {
   white-space: pre-wrap;
@@ -182,44 +302,192 @@ textarea {
 }
 .hint,
 .working {
-  color: var(--muted);
+  color: var(--secondary);
 }
-.outcome,
-.error {
-  color: #c0392b;
+.outcome {
+  color: var(--red);
 }
 .composer {
-  border-top: 1px solid var(--line);
-  padding: 12px 24px 16px;
+  border-top: 1px solid var(--separator);
+  padding: 10px 20px 14px;
 }
 .composer-row {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
-  max-width: 760px;
-  margin: 0 auto;
 }
 .composer .error {
-  max-width: 760px;
-  margin: 0 auto 6px;
+  margin-bottom: 6px;
 }
 .composer textarea {
   flex: 1;
   resize: none;
-  border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--bg);
-  padding: 8px 10px;
+  padding: 6px 10px;
 }
 .composer button {
-  align-self: flex-end;
+  flex: none;
+  height: 22px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--accent);
-  color: #fff;
-  padding: 8px 16px;
-  cursor: pointer;
+  color: var(--on-accent);
 }
 .composer button:disabled {
-  opacity: 0.4;
-  cursor: default;
+  opacity: 0.45;
+}
+
+/* ---- 設定ウィンドウ ---- */
+
+.settings {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+/* ペインを切り替える帯。いま開いているペインが、いつも分かるようにする。 */
+.pane-bar {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 0 8px;
+  border-bottom: 1px solid var(--separator);
+}
+.pane-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  min-width: 76px;
+  padding: 5px 10px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 11px;
+}
+.pane-button.selected {
+  background: var(--fill);
+  color: var(--accent);
+}
+.pane {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 28px;
+}
+.pane h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 20px 0 6px;
+}
+.pane h2:first-child {
+  margin-top: 0;
+}
+.pane p.secondary {
+  font-size: 11px;
+  margin: 6px 0 0;
+}
+/* 表。行を選び、下の四角いボタン（＋と−）で足す・除く。 */
+.table {
+  background: var(--content);
+  border-radius: 6px;
+  box-shadow: 0 0 0 0.5px var(--tertiary);
+  overflow: hidden;
+}
+.table ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-height: 48px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.table .row {
+  min-height: 24px;
+  padding: 3px 8px;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.table .row:nth-child(even) {
+  background: color-mix(in srgb, CanvasText 3%, transparent);
+}
+.table .row.selected {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.table .row.editing {
+  padding: 1px 2px;
+}
+.table .row.editing input {
+  width: 100%;
+}
+.table .row.with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.table .empty {
+  padding: 14px 8px;
+  text-align: center;
+  color: var(--tertiary);
+}
+.table-buttons {
+  display: flex;
+  border-top: 1px solid var(--separator);
+  background: var(--control);
+}
+.table-buttons button {
+  width: 24px;
+  height: 20px;
+  border: 0;
+  border-right: 1px solid var(--separator);
+  background: transparent;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+}
+.table-buttons button:active:not(:disabled) {
+  background: var(--fill);
+}
+.table-buttons button:disabled {
+  color: var(--tertiary);
+}
+/* 項目名を右に揃え、値を左に並べる。macOS の設定の形。 */
+.form {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 10px 8px;
+  align-items: center;
+}
+.form > label:nth-child(odd) {
+  text-align: right;
+}
+.form input[type="number"] {
+  width: 96px;
+}
+.form .hint {
+  margin-left: 8px;
+  font-size: 11px;
+}
+.model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.model .path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  direction: rtl; /* 長いパスは、末尾のファイル名が見えるように頭を省く */
+  text-align: left;
+}
+.apply {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
 }

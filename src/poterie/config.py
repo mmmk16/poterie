@@ -51,6 +51,10 @@ class Config:
         return self.data_dir / "connection.json"
 
     @property
+    def config_path(self) -> Path:
+        return self.data_dir / "config.toml"
+
+    @property
     def llm_log_path(self) -> Path:
         return self.data_dir / "llama-server.log"
 
@@ -62,7 +66,7 @@ class Config:
 def load(env: Mapping[str, str] = os.environ, home: Path | None = None) -> Config:
     """設定を読む。データ置き場の既定は ~/.poterie。"""
     data_dir = Path(env.get("POTERIE_HOME") or (home or Path.home()) / ".poterie")
-    config_file = data_dir / "config.toml"
+    config_file = Config(data_dir).config_path
     values = tomllib.loads(config_file.read_text()) if config_file.exists() else {}
     known = {key: values[key] for key in SIMPLE_KEYS if key in values}
     if "allowed_hosts" in values:

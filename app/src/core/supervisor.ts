@@ -37,6 +37,11 @@ export class Supervisor {
 
   constructor(private readonly deps: SupervisorDeps) {}
 
+  /** 稼働中だが、自分で立てたコアではない（端末で動いていたコアに繋いだだけ）。 */
+  get attached(): boolean {
+    return this.status.state === "running" && this.process === null;
+  }
+
   /** コアを使える状態にする。既に動いていればそれに繋ぎ、なければ立てる。 */
   start(): Promise<void> {
     return this.enqueue(() => this.startNow());

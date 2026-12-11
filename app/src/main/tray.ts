@@ -13,6 +13,7 @@ const CORE_LABELS: Record<CoreStatus["state"], string> = {
 
 export interface TrayActions {
   open(): void;
+  openSettings(): void;
   restartCore(): void;
   quit(): void;
 }
@@ -32,6 +33,7 @@ export function createTray(actions: TrayActions): (state: AppState) => void {
         { label: `作業中のチャット：${working}`, enabled: false },
         { label: "コアを再起動", click: actions.restartCore },
         { type: "separator" },
+        { label: "設定…", click: actions.openSettings },
         { label: "終了", click: actions.quit },
       ]),
     );

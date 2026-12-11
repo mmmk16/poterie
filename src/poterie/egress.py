@@ -18,13 +18,18 @@ class InvalidHost(ValueError):
     """許可リストに、ホスト名として使えないものがある。"""
 
 
+def validate_host(host: object) -> None:
+    """許可リストに書ける形でなければ InvalidHost。"""
+    if not isinstance(host, str) or not _HOST.fullmatch(host):
+        raise InvalidHost(f"allowed_hosts に、ホスト名として使えないものがある：{host!r}")
+
+
 def squid_config(hosts: Sequence[str]) -> str:
     """許可した宛先の 80 番と 443 番だけを通し、ほかはすべて拒む設定文を作る。"""
     if not hosts:
         raise InvalidHost("許可リストが空。")
     for host in hosts:
-        if not _HOST.fullmatch(host):
-            raise InvalidHost(f"allowed_hosts に、ホスト名として使えないものがある：{host!r}")
+        validate_host(host)
     return "\n".join(
         [
             f"http_port {PROXY_PORT}",

@@ -33,6 +33,31 @@ export interface Availability {
   note: string;
 }
 
+/** 設定画面で扱う推論サーバの項目。model が空文字なら未設定。 */
+export interface LlmSettings {
+  model: string;
+  context: number;
+  temperature: number;
+  top_p: number;
+  top_k: number;
+  presence_penalty: number;
+  reasoning: boolean;
+}
+
+/** 設定画面で扱う項目。config.toml の一部。 */
+export interface Settings {
+  folders: string[];
+  allowed_hosts: string[];
+  llm: LlmSettings;
+}
+
+/**
+ * 設定を適用した結果。
+ * cancelled は人間がやめた。restarting は保存して起動し直している。
+ * manual は保存したが、端末で動いているコアなので手で起動し直してもらう。
+ */
+export type ApplyOutcome = "cancelled" | "restarting" | "manual";
+
 /** コアの様子。note は、失敗の理由など人間に見せる説明。 */
 export interface CoreStatus {
   state: "starting" | "running" | "stopped" | "failed";
@@ -57,6 +82,17 @@ export interface PoterieApi {
   getChat(id: number): Promise<Result<ChatDetail>>;
   createChat(message: string): Promise<Result<number>>;
   sendMessage(id: number, message: string): Promise<Result<number>>;
+  getSettings(): Promise<Result<Settings>>;
+  /** 検証して保存し、コアを起動し直す。作業中のチャットがあれば、先に人間に確かめる。 */
+  applySettings(settings: Settings): Promise<Result<ApplyOutcome>>;
+  getBlockedHosts(): Promise<Result<string[]>>;
+  /** macOS の選択画面を出す。やめたら null。 */
+  pickFolder(): Promise<string | null>;
+  pickModel(current: string): Promise<string | null>;
   setOpenChat(id: number | null): void;
   onOpenChat(listener: (id: number) => void): () => void;
+  /** メニューの「新規チャット」が選ばれた。 */
+  onNewChat(listener: () => void): () => void;
+  /** メニューの「サイドバーを隠す／表示」が選ばれた。 */
+  onSidebar(listener: (visible: boolean) => void): () => void;
 }

@@ -225,3 +225,14 @@ test("起動を待っている途中でも、止める依頼はすぐ効く", as
   expect(state.spawned.every((process) => !process.killed)).toBe(true);
   expect(supervisor.status.state).toBe("stopped");
 });
+
+test("繋いだだけのコアと、自分で立てたコアを見分けられる", async () => {
+  const own = world();
+  await own.supervisor.start();
+  const borrowed = world();
+  borrowed.state.external = true;
+  await borrowed.supervisor.start();
+
+  expect(own.supervisor.attached).toBe(false);
+  expect(borrowed.supervisor.attached).toBe(true);
+});

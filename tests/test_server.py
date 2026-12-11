@@ -355,3 +355,15 @@ def test_llm_note_is_served_by_the_api(config):
         assert client.get("/llm").json() == {"available": False, "note": "モデルを読み込んでいる。"}
     finally:
         core.stop()
+
+
+def test_settings_api_reads_the_config_file_of_the_data_folder(config):
+    config.data_dir.mkdir(parents=True)
+    (config.data_dir / "config.toml").write_text('allowed_hosts = ["pypi.org"]\n')
+    core = server.start(config, llm_server=FakeLLMServer([]))
+    try:
+        target = connection.read(config.connection_path)
+        client = TestClient(core.app, headers={"Authorization": f"Bearer {target.token}"})
+        assert client.get("/settings").json()["allowed_hosts"] == ["pypi.org"]
+    finally:
+        core.stop()

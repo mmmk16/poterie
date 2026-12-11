@@ -1,10 +1,12 @@
 """コアの HTTP API。アプリと CLI はここだけを通してコアと話す。"""
 
 from collections.abc import Callable
+from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from poterie import settings
 from poterie.agent import Agent
 from poterie.auth import bearer_guard
 from poterie.memory import Memory
@@ -27,12 +29,14 @@ def create_app(
     toolbox_note: str = "",
     blocked: Callable[[], list[str]] = list,
     llm_note: Callable[[], str] = str,
+    settings_path: Path | None = None,
 ) -> FastAPI:
     """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
     toolbox_note は、コンテナのツールが使えない理由。使えるなら空。
     blocked は、出口の中継が拒んだ宛先を返す関数。
     llm_note は、推論サーバが使えない理由を返す関数。使えるなら空を返す。
+    settings_path は config.toml の場所。渡すと、設定を読み書きする口ができる。
     """
 
     def existing_chat(chat_id: int) -> dict:
@@ -101,5 +105,20 @@ def create_app(
     @app.get("/toolbox/blocked")
     def get_blocked() -> dict:
         return {"hosts": blocked()}
+
+    if settings_path is not None:
+
+        @app.get("/settings")
+        def get_settings() -> dict:
+            return settings.read(settings_path)
+
+        @app.put("/settings")
+        def put_settings(values: dict = Body()) -> dict:
+            """検証して config.toml に書く。反映はコアの起動し直しで行う。"""
+            try:
+                settings.write(settings_path, values)
+            except settings.InvalidSettings as error:
+                raise HTTPException(status_code=422, detail=str(error)) from None
+            return settings.read(settings_path)
 
     return app

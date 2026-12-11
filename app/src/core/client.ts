@@ -1,7 +1,7 @@
 /** コアの HTTP API を呼ぶ。トークンを持つので、メインプロセスだけで使う。 */
 
 import type { Connection } from "./connection";
-import type { Availability, Chat, ChatDetail } from "./types";
+import type { Availability, Chat, ChatDetail, Settings } from "./types";
 
 /** コアに繋げない。動いていないか、起動の途中。 */
 export class CoreUnavailable extends Error {
@@ -55,6 +55,20 @@ export class CoreClient {
 
   llm(): Promise<Availability> {
     return this.request("GET", "/llm");
+  }
+
+  getSettings(): Promise<Settings> {
+    return this.request("GET", "/settings");
+  }
+
+  /** 検証して保存する。誤りがあれば、理由を持つ CoreError。 */
+  saveSettings(settings: Settings): Promise<Settings> {
+    return this.request("PUT", "/settings", settings);
+  }
+
+  /** コアを起動してから、出口の中継に拒まれた宛先。 */
+  async blockedHosts(): Promise<string[]> {
+    return (await this.request<{ hosts: string[] }>("GET", "/toolbox/blocked")).hosts;
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

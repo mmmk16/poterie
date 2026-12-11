@@ -161,3 +161,34 @@ def test_blocked_hosts_are_listed(store, memory):
 
 def test_blocked_hosts_default_to_none(client):
     assert client.get("/toolbox/blocked").json() == {"hosts": []}
+
+
+@pytest.fixture
+def settings_client(store, memory, tmp_path):
+    app = create_app(
+        store, memory, StubAgent(store), TOKEN, settings_path=tmp_path / "config.toml"
+    )
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+def test_settings_are_read_and_written(settings_client, tmp_path):
+    values = settings_client.get("/settings").json()
+    assert values["folders"] == []
+
+    values["folders"] = [str(tmp_path)]
+    values["llm"]["context"] = 8192
+    assert settings_client.put("/settings", json=values).status_code == 200
+
+    assert settings_client.get("/settings").json() == values
+    assert "8192" in (tmp_path / "config.toml").read_text()
+
+
+def test_wrong_settings_are_refused_with_the_reason(settings_client, tmp_path):
+    values = settings_client.get("/settings").json()
+    values["allowed_hosts"] = ["bad host"]
+
+    response = settings_client.put("/settings", json=values)
+
+    assert response.status_code == 422
+    assert "bad host" in response.json()["detail"]
+    assert not (tmp_path / "config.toml").exists()

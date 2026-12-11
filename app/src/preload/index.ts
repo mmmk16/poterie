@@ -17,8 +17,15 @@ const api: PoterieApi = {
   getChat: (id) => ipcRenderer.invoke(CHANNELS.getChat, id),
   createChat: (message) => ipcRenderer.invoke(CHANNELS.createChat, message),
   sendMessage: (id, message) => ipcRenderer.invoke(CHANNELS.sendMessage, id, message),
+  getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
+  applySettings: (settings) => ipcRenderer.invoke(CHANNELS.applySettings, settings),
+  getBlockedHosts: () => ipcRenderer.invoke(CHANNELS.getBlockedHosts),
+  pickFolder: () => ipcRenderer.invoke(CHANNELS.pickFolder),
+  pickModel: (current) => ipcRenderer.invoke(CHANNELS.pickModel, current),
   setOpenChat: (id) => ipcRenderer.send(CHANNELS.setOpenChat, id),
   onOpenChat: (listener) => listen(CHANNELS.openChat, listener),
+  onNewChat: (listener) => listen(CHANNELS.newChat, listener),
+  onSidebar: (listener) => listen(CHANNELS.sidebar, listener),
 };
 
 contextBridge.exposeInMainWorld("poterie", api);

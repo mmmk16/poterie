@@ -113,6 +113,7 @@ def start(
             toolbox_note=note,
             blocked=sandbox.blocked if started else list,
             llm_note=llm_server.note,
+            settings_path=config.config_path,
         ),
         socket=listener,
         agent=agent,
