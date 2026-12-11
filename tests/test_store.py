@@ -127,3 +127,35 @@ def test_deleted_id_is_not_reused(store):
     store.delete_chat(first)
 
     assert store.create_chat("次") > first
+
+
+def test_context_used_is_unknown_until_set(store):
+    chat_id = store.create_chat("依頼")
+    assert store.get_chat(chat_id)["context_used"] is None
+
+    before = store.get_chat(chat_id)["updated_at"]
+    store.set_context_used(chat_id, 20316)
+
+    chat = store.get_chat(chat_id)
+    assert chat["context_used"] == 20316
+    assert chat["updated_at"] == before  # 状態は変わっていないので、通知の種にしない
+
+
+def test_database_made_before_context_used_is_upgraded(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE chats (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,"
+            " state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,"
+            " updated_at TEXT NOT NULL)"
+        )
+        db.execute("INSERT INTO chats (title, state, created_at, updated_at) VALUES ('古い', 'done', 't', 't')")
+
+    store = Store(path)
+    Store(path)  # 二度開いても、列を足し直さない
+
+    assert store.get_chat(1)["context_used"] is None
+    store.set_context_used(1, 5)
+    assert store.get_chat(1)["context_used"] == 5

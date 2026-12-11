@@ -1,7 +1,7 @@
 import { MarkdownText } from "./MarkdownText";
 import { useEffect, useRef, useState, type UIEvent } from "react";
 import { timeline, type TimelineItem } from "../../core/timeline";
-import type { ChatDetail } from "../../core/types";
+import type { ChatDetail, ContextUsage } from "../../core/types";
 import { Composer } from "./Composer";
 import { STATE_LABELS } from "./labels";
 
@@ -15,10 +15,12 @@ interface Props {
   /** コアが稼働中か。 */
   ready: boolean;
   onCreated(id: number): void;
+  /** コンテキストの使用量が分かった・変わった。題名の帯に出す。 */
+  onContext(context: ContextUsage | null): void;
 }
 
 /** 開いているチャットの中身と入力欄。中身は 1 秒ごとに読み直す。 */
-export function ChatView({ selection, ready, onCreated }: Props) {
+export function ChatView({ selection, ready, onCreated, onContext }: Props) {
   const [chat, setChat] = useState<ChatDetail | null>(null);
   const [error, setError] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
@@ -47,6 +49,11 @@ export function ChatView({ selection, ready, onCreated }: Props) {
   const working = chat?.state === "working";
 
   const progress = chat?.progress ?? null;
+  const context = chat?.context ?? null;
+
+  useEffect(() => {
+    onContext(context === null ? null : { used: context.used, limit: context.limit });
+  }, [context?.used, context?.limit]);
 
   // 新しい発言や操作が増えたら、また途中の答えが伸びたら、いちばん下まで送る。
   useEffect(() => {

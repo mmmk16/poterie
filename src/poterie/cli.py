@@ -144,6 +144,9 @@ def _chat_delete(args, config, transport) -> int:
 def _chat_show(args, config, transport) -> int:
     chat = _request(config, transport, "GET", f"/chats/{args.id}")
     print(f"チャット {chat['id']} ［{STATE_LABELS[chat['state']]}］ {chat['note']}")
+    if context := chat.get("context"):
+        percent = round(100 * context["used"] / context["limit"])
+        print(f"コンテキスト：{percent}%（{context['used']:,} / {context['limit']:,} トークン）")
     print()
     for message in chat["messages"]:
         # ツールとのやり取りは下の「操作の記録」にまとめるので、会話には出さない。

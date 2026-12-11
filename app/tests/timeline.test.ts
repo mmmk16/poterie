@@ -11,6 +11,7 @@ const detail = (
   note: "",
   updated_at: "",
   progress: null,
+  context: null,
   ...partial,
 });
 

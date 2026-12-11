@@ -31,11 +31,19 @@ export interface Progress {
   activity: string;
 }
 
+/** コンテキストの使用量（トークン数）。used は直前のモデル呼び出しで使った量、limit は上限。 */
+export interface ContextUsage {
+  used: number;
+  limit: number;
+}
+
 export interface ChatDetail extends Chat {
   messages: Message[];
   operations: Operation[];
   /** 作業中でなければ null。 */
   progress: Progress | null;
+  /** まだモデルを呼んでいないか、上限が分からなければ null。 */
+  context: ContextUsage | null;
 }
 
 /** 部品（コンテナのツール、推論サーバ）が使えるか。note は使えない理由。 */

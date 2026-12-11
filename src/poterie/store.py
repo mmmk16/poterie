@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS chats (
     state TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    context_used INTEGER  -- 直前のモデル呼び出しで使ったトークン数。まだ呼んでいなければ NULL
 );
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,6 +43,13 @@ CREATE TABLE IF NOT EXISTS operations (
 """
 
 
+def _add_missing_columns(db: sqlite3.Connection) -> None:
+    """古い版が作った表に、あとから増えた列を足す。"""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(chats)")}
+    if "context_used" not in columns:
+        db.execute("ALTER TABLE chats ADD COLUMN context_used INTEGER")
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -53,6 +61,7 @@ class Store:
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._write(lambda db: db.executescript(SCHEMA))
+        self._write(_add_missing_columns)
 
     def create_chat(self, title: str, state: str = DONE) -> int:
         """チャットを作り、その id を返す。"""
@@ -78,6 +87,14 @@ class Store:
             lambda db: db.execute(
                 "UPDATE chats SET state = ?, note = ?, updated_at = ? WHERE id = ?",
                 (state, note, _now(), chat_id),
+            )
+        )
+
+    def set_context_used(self, chat_id: int, tokens: int) -> None:
+        """直前のモデル呼び出しで使ったトークン数を覚える。更新時刻は変えない。"""
+        self._write(
+            lambda db: db.execute(
+                "UPDATE chats SET context_used = ? WHERE id = ?", (tokens, chat_id)
             )
         )
 

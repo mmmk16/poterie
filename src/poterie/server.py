@@ -115,6 +115,7 @@ def start(
             llm_note=llm_server.note,
             settings_path=config.config_path,
             progress=agent.progress,
+            context_limit=llm_server.context_size,
         ),
         socket=listener,
         agent=agent,

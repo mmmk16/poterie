@@ -110,6 +110,8 @@ class Agent:
                 if stopped.content:  # 途中までの答えは、発言として残す
                     self._record(chat_id, stopped.content)
                 return INTERRUPTED, STOPPED_NOTE
+            if reply.tokens is not None:  # コンテキストの使用量として見せる
+                self._store.set_context_used(chat_id, reply.tokens)
             if not reply.tool_calls:
                 self._record(chat_id, reply.content)
                 return DONE, _first_line(reply.content)

@@ -209,3 +209,37 @@ def test_http_error_carries_the_reason_from_the_server():
 
     with pytest.raises(LLMError, match="400.*exceeds the available context size"):
         llm.complete([], tools=[])
+
+
+USAGE_LINE = "data: " + json.dumps(
+    # 実物で確かめた形。使用量は、choices が空の最後の行に載る。
+    {"choices": [], "usage": {"prompt_tokens": 29, "completion_tokens": 2, "total_tokens": 31}}
+)
+
+
+def test_tokens_are_read_from_the_usage_line():
+    lines = [chunk({"content": "はい"}), chunk({}, "stop"), USAGE_LINE, "data: [DONE]"]
+
+    reply = read_stream(lines)
+
+    assert reply.content == "はい"
+    assert reply.tokens == 31
+
+
+def test_cached_tokens_are_already_part_of_the_prompt_tokens():
+    # OpenAI の形では、cached_tokens は prompt_tokens の内訳。足し直さない。
+    usage = {"prompt_tokens": 500, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 480}}
+    lines = [chunk({"content": "はい"}), "data: " + json.dumps({"choices": [], "usage": usage})]
+
+    assert read_stream(lines).tokens == 520
+
+
+def test_tokens_are_unknown_when_the_server_does_not_report_usage():
+    assert read_stream(stream_of({"content": "はい"})).tokens is None
+
+
+def test_request_asks_for_usage():
+    seen = []
+    make_llm({"content": "はい"}, seen).complete([{"role": "user", "content": "やあ"}], tools=[])
+
+    assert json.loads(seen[0].content)["stream_options"] == {"include_usage": True}

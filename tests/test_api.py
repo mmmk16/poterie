@@ -250,3 +250,17 @@ def test_delete_is_refused_while_working_or_for_an_unknown_chat(client, store):
     assert "中止" in refused.json()["detail"]
     assert store.get_chat(chat_id) is not None
     assert client.delete("/chats/999").status_code == 404
+
+
+def test_chat_carries_context_usage_once_both_numbers_are_known(store, memory):
+    limit = [None]
+    app = create_app(store, memory, StubAgent(store), TOKEN, context_limit=lambda: limit[0])
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+    chat_id = store.create_chat("依頼")
+    assert client.get(f"/chats/{chat_id}").json()["context"] is None  # まだモデルを呼んでいない
+
+    store.set_context_used(chat_id, 20316)
+    assert client.get(f"/chats/{chat_id}").json()["context"] is None  # 上限が分からない
+
+    limit[0] = 32768
+    assert client.get(f"/chats/{chat_id}").json()["context"] == {"used": 20316, "limit": 32768}

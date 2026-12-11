@@ -23,10 +23,14 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class Reply:
-    """モデルの返答。本文か、ツール呼び出しの並びのどちらかが入る。"""
+    """モデルの返答。本文か、ツール呼び出しの並びのどちらかが入る。
+
+    tokens は、この呼び出しで使ったトークン数（入力＋出力）。推論サーバが返さなければ None。
+    """
 
     content: str
     tool_calls: list[ToolCall] = field(default_factory=list)
+    tokens: int | None = None
 
 
 class LLMError(Exception):
@@ -50,11 +54,13 @@ def read_stream(
 
     本文は届くたびに on_text に渡す。ツール呼び出しは番号（index）ごとに断片を繋ぐ。
     思考の文（reasoning_content）は答えに入れない。
+    使用量（usage）は、choices が空の最後の行に載って届く。
     should_stop が真を返したら、Stopped を投げて読むのをやめる。
     途中で誤りが届いたら LLMError。JSON として読めない行は読み飛ばす。
     """
     content = ""
     calls: dict[int, dict] = {}
+    tokens = None
     for line in lines:
         if should_stop is not None and should_stop():
             raise Stopped(content)
@@ -70,6 +76,8 @@ def read_stream(
             continue
         if "error" in event:
             raise LLMError(_reason(event["error"], body))
+        if usage := event.get("usage"):
+            tokens = usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
         choices = event.get("choices") or []
         delta = choices[0].get("delta", {}) if choices else {}
         if delta.get("content"):
@@ -82,7 +90,11 @@ def read_stream(
             call["id"] = piece.get("id") or call["id"]
             call["name"] = function.get("name") or call["name"]
             call["arguments"] += function.get("arguments") or ""
-    return Reply(content=content, tool_calls=[_parse_call(calls[index]) for index in sorted(calls)])
+    return Reply(
+        content=content,
+        tool_calls=[_parse_call(calls[index]) for index in sorted(calls)],
+        tokens=tokens,
+    )
 
 
 class LLM:
@@ -105,7 +117,8 @@ class LLM:
         返答は逐次で受け取り、本文は届くたびに on_text に渡す。
         should_stop が真を返したら接続を閉じ、Stopped を投げる。閉じると、推論サーバは生成をやめる。
         """
-        body = {"messages": messages, "stream": True}
+        # 使用量は、頼まないと逐次応答に載らない。
+        body = {"messages": messages, "stream": True, "stream_options": {"include_usage": True}}
         if tools:
             body["tools"] = tools
         with self._client.stream("POST", self._url, json=body) as response:

@@ -127,6 +127,16 @@ def test_chat_delete(config, core, capsys):
     assert "チャット 3 を削除しました" in out
 
 
+def test_chat_show_prints_context_usage_when_known(config, core, capsys):
+    CHAT["context"] = {"used": 20316, "limit": 32768}
+    try:
+        _, out = run(["chat", "show", "3"], config, core[0], capsys)
+    finally:
+        del CHAT["context"]
+
+    assert "コンテキスト：62%（20,316 / 32,768 トークン）" in out
+
+
 def test_memory_show(config, core, capsys):
     _, out = run(["memory", "show"], config, core[0], capsys)
 

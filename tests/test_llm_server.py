@@ -172,3 +172,30 @@ def test_note_reports_a_server_that_went_away(tmp_path, model):
     world.healthy = False
 
     assert "繋がらない" in world.server.note()
+
+
+def props_server(tmp_path, model, handler):
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    return LLMServer(LLMSettings(model=model), URL, tmp_path / "log", client=client, which=found)
+
+
+def test_context_size_is_read_from_props_and_remembered(tmp_path, model):
+    paths = []
+
+    def handler(request):
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 32768}})
+
+    server = props_server(tmp_path, model, handler)
+
+    assert server.context_size() == 32768
+    assert server.context_size() == 32768
+    assert paths == ["/props"]  # 起動中は変わらないので、一度だけ尋ねる
+
+
+def test_context_size_is_unknown_while_the_server_does_not_answer(tmp_path, model):
+    answers = [httpx.Response(503), httpx.Response(200, json={})]
+    server = props_server(tmp_path, model, lambda request: answers.pop(0))
+
+    assert server.context_size() is None  # 読み込み中
+    assert server.context_size() is None  # 値がない

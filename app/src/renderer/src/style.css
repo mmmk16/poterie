@@ -17,12 +17,14 @@
   --fill: color-mix(in srgb, CanvasText 8%, transparent); /* 選択や吹き出しの面 */
   --window: color-mix(in srgb, CanvasText 7%, Canvas); /* 設定ウィンドウの背景 */
   --red: #d70015;
+  --orange: #c93400;
   --warning: color-mix(in srgb, #ffcc00 22%, Canvas);
   --failure: color-mix(in srgb, #ff3b30 16%, Canvas);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --red: #ff6961;
+    --orange: #ffb340;
   }
 }
 * {
@@ -206,13 +208,44 @@ input[type="checkbox"] {
   flex: none;
   display: flex;
   align-items: center;
+  gap: 12px;
   padding: 0 20px;
+  border-bottom: 1px solid var(--separator);
+  -webkit-app-region: drag;
+}
+.titlebar-title {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  border-bottom: 1px solid var(--separator);
-  -webkit-app-region: drag;
+}
+/* コンテキストの使用量。題名の帯の右端に置く。重ねると実数が出るよう、つかむ場所から外す。 */
+.context-meter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+}
+.context-meter circle {
+  fill: none;
+  stroke-width: 2.5;
+}
+.context-meter .track {
+  stroke: var(--separator);
+}
+.context-meter .used {
+  stroke: currentColor;
+}
+.context-meter.caution {
+  color: var(--orange);
+}
+.context-meter.danger {
+  color: var(--red);
 }
 /* サイドバーを隠したときは、信号機のボタンのぶん題名を右へ寄せる。 */
 .sidebar-hidden .titlebar {

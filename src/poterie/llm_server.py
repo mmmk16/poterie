@@ -90,6 +90,7 @@ class LLMServer:
         self._which = which
         self._process: subprocess.Popen | None = None
         self._problem = ""  # 起動できなかった理由
+        self._context_size: int | None = None
 
     def launch(self) -> None:
         """動いていなければ立てる。モデルの読み込みは待たない。"""
@@ -122,6 +123,20 @@ class LLMServer:
         if self._process.poll() is None:
             return "モデルを読み込んでいる。"
         return f"推論サーバが終了した。{self._log_tail()}"
+
+    def context_size(self) -> int | None:
+        """実際に確保されたコンテキストの大きさ（トークン数）。まだ応えなければ None。
+
+        設定値ではなく推論サーバに尋ねる。起動中は変わらないので、分かったら覚えておく。
+        """
+        if self._context_size is None:
+            try:
+                props = self._client.get(f"{self._url}/props").json()
+                size = props["default_generation_settings"]["n_ctx"]
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                return None
+            self._context_size = size if isinstance(size, int) and size > 0 else None
+        return self._context_size
 
     def stop(self) -> None:
         """自分で立てたサーバを止める。もとから動いていたものには触らない。"""

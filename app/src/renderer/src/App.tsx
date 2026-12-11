@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import type { ContextUsage } from "../../core/types";
 import { ChatView } from "./ChatView";
+import { ContextMeter } from "./ContextMeter";
 import { Sidebar } from "./Sidebar";
 import { StatusBanner } from "./StatusBanner";
 import { useAppState } from "./useAppState";
@@ -12,6 +14,7 @@ export function App() {
   const state = useAppState();
   const [selection, setSelection] = useState<Selection>("new");
   const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [context, setContext] = useState<ContextUsage | null>(null); // 開いているチャットの使用量
 
   useEffect(() => {
     const stops = [
@@ -42,13 +45,17 @@ export function App() {
         <Sidebar chats={state.chats} selection={selection} onSelect={setSelection} />
       )}
       <main className="main">
-        <header className="titlebar">{title}</header>
+        <header className="titlebar">
+          <span className="titlebar-title">{title}</span>
+          {context !== null && <ContextMeter context={context} />}
+        </header>
         <StatusBanner core={state.core} toolboxNote={state.toolboxNote} llmNote={state.llmNote} />
         <ChatView
           key={selection}
           selection={selection}
           ready={state.core.state === "running"}
           onCreated={setSelection}
+          onContext={setContext}
         />
       </main>
     </div>

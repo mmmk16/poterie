@@ -32,6 +32,7 @@ def create_app(
     llm_note: Callable[[], str] = str,
     settings_path: Path | None = None,
     progress: Progress | None = None,
+    context_limit: Callable[[], int | None] = lambda: None,
 ) -> FastAPI:
     """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
@@ -39,6 +40,7 @@ def create_app(
     blocked は、出口の中継が拒んだ宛先を返す関数。
     llm_note は、推論サーバが使えない理由を返す関数。使えるなら空を返す。
     progress は、作業中のチャットの途中経過と止める印。エージェントと同じものを渡す。
+    context_limit は、コンテキストの大きさ（トークン数）を返す関数。分からなければ None を返す。
     settings_path は config.toml の場所。渡すと、設定を読み書きする口ができる。
     """
 
@@ -49,6 +51,14 @@ def create_app(
         if chat is None:
             raise HTTPException(status_code=404, detail="そのチャットはない。")
         return chat
+
+    def context_usage(chat: dict) -> dict | None:
+        """コンテキストの使用量。使った量か上限のどちらかが分からなければ None。"""
+        used = chat["context_used"]
+        if used is None:  # まだモデルを呼んでいない。上限を尋ねるまでもない
+            return None
+        limit = context_limit()
+        return None if limit is None else {"used": used, "limit": limit}
 
     def accept(chat_id: int, text: str, background: BackgroundTasks) -> None:
         """発言を保存し、返答を待たせずにエージェントを裏で回す。"""
@@ -87,6 +97,7 @@ def create_app(
             "messages": messages,
             "operations": store.operations(chat_id),
             "progress": progress.get(chat_id),
+            "context": context_usage(chat),
         }
 
     @app.delete("/chats/{chat_id}")

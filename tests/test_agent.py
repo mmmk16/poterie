@@ -412,3 +412,23 @@ def test_system_prompt_tells_when_to_ask(store, memory):
     start(store, memory, llm)
 
     assert "ask_user" in llm.requests[0][0]["content"]
+
+
+def test_tokens_of_the_latest_call_are_kept_for_the_chat(store, memory):
+    llm = FakeLLM(
+        Reply(content="", tool_calls=update_memory("青").tool_calls, tokens=100),
+        Reply("覚えました", tokens=180),
+    )
+
+    chat_id = start(store, memory, llm)
+
+    assert store.get_chat(chat_id)["context_used"] == 180
+
+
+def test_unknown_tokens_leave_the_previous_value(store, memory):
+    chat_id = start(store, memory, FakeLLM(Reply("一回目", tokens=120)))
+    store.add_message(chat_id, "user", "続き")
+
+    Agent(store, memory, FakeLLM(Reply("二回目")), Tools(memory, Unavailable("実行先なし")), max_turns=5).run(chat_id)
+
+    assert store.get_chat(chat_id)["context_used"] == 120
