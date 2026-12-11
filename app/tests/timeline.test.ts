@@ -2,12 +2,15 @@ import { expect, test } from "vitest";
 import { timeline } from "../src/core/timeline";
 import type { ChatDetail } from "../src/core/types";
 
-const detail = (partial: Pick<ChatDetail, "messages" | "operations">): ChatDetail => ({
+const detail = (
+  partial: Pick<ChatDetail, "messages" | "operations"> & Partial<ChatDetail>,
+): ChatDetail => ({
   id: 1,
   title: "",
   state: "done",
   note: "",
   updated_at: "",
+  progress: null,
   ...partial,
 });
 
@@ -68,4 +71,27 @@ test("操作の一行は、最初の引数の 1 行目だけを短く出す", ()
     `shell：${"x".repeat(80)}…`,
     "memory_update",
   ]);
+});
+
+test("作業中は、できているところまでの答えを末尾に並べる", () => {
+  const items = timeline(
+    detail({
+      messages: [{ role: "user", content: "説明して" }],
+      operations: [],
+      progress: { text: "まず、", activity: "" },
+    }),
+  );
+
+  expect(items).toEqual([
+    { kind: "user", text: "説明して" },
+    { kind: "assistant", text: "まず、" },
+  ]);
+});
+
+test("途中の答えがまだなければ、何も足さない", () => {
+  const items = timeline(
+    detail({ messages: [], operations: [], progress: { text: "", activity: "shell：ls を実行中" } }),
+  );
+
+  expect(items).toEqual([]);
 });

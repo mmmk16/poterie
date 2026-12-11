@@ -4,6 +4,7 @@ import { menuTemplate, type MenuActions } from "../src/main/menu";
 const actions: MenuActions = {
   openSettings() {},
   newChat() {},
+  stopChat() {},
   toggleSidebar() {},
 };
 
@@ -37,6 +38,12 @@ test("「新規チャット」は ⌘N", () => {
   const file = items(build()[1]);
 
   expect(file[0]).toMatchObject({ label: "新規チャット", accelerator: "Command+N" });
+});
+
+test("「中止」は ⌘.（取り消しの近道）", () => {
+  const file = items(build()[1]);
+
+  expect(file[1]).toMatchObject({ label: "中止", accelerator: "Command+." });
 });
 
 test("サイドバーの項目名は、今の状態を映す", () => {

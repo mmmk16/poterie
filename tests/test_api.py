@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from poterie.api import create_app
 from poterie.memory import Memory
+from poterie.progress import Progress
 from poterie.store import DONE, WORKING, Store
 
 TOKEN = "secret-token"
@@ -192,3 +193,38 @@ def test_wrong_settings_are_refused_with_the_reason(settings_client, tmp_path):
     assert response.status_code == 422
     assert "bad host" in response.json()["detail"]
     assert not (tmp_path / "config.toml").exists()
+
+
+@pytest.fixture
+def progress_client(store, memory):
+    progress = Progress()
+    app = create_app(store, memory, StubAgent(store), TOKEN, progress=progress)
+    return TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"}), progress
+
+
+def test_chat_carries_progress_only_while_working(progress_client, store):
+    client, progress = progress_client
+    chat_id = store.create_chat("依頼", state=WORKING)
+    assert client.get(f"/chats/{chat_id}").json()["progress"] is None
+
+    progress.begin(chat_id)
+    progress.append(chat_id, "途中")
+
+    assert client.get(f"/chats/{chat_id}").json()["progress"] == {"text": "途中", "activity": ""}
+
+
+def test_stop_marks_a_working_chat(progress_client, store):
+    client, progress = progress_client
+    chat_id = store.create_chat("依頼", state=WORKING)
+    progress.begin(chat_id)
+
+    assert client.post(f"/chats/{chat_id}/stop").status_code == 200
+    assert progress.stop_requested(chat_id)
+
+
+def test_stop_is_refused_when_nothing_is_running(progress_client, store):
+    client, _ = progress_client
+    chat_id = store.create_chat("依頼")
+
+    assert client.post(f"/chats/{chat_id}/stop").status_code == 409
+    assert client.post("/chats/999/stop").status_code == 404

@@ -10,6 +10,7 @@ from poterie import settings
 from poterie.agent import Agent
 from poterie.auth import bearer_guard
 from poterie.memory import Memory
+from poterie.progress import Progress
 from poterie.store import WORKING, Store
 
 TITLE_LENGTH = 40
@@ -30,14 +31,18 @@ def create_app(
     blocked: Callable[[], list[str]] = list,
     llm_note: Callable[[], str] = str,
     settings_path: Path | None = None,
+    progress: Progress | None = None,
 ) -> FastAPI:
     """API を組み立てる。すべての呼び出しで Bearer トークンを確かめる。
 
     toolbox_note は、コンテナのツールが使えない理由。使えるなら空。
     blocked は、出口の中継が拒んだ宛先を返す関数。
     llm_note は、推論サーバが使えない理由を返す関数。使えるなら空を返す。
+    progress は、作業中のチャットの途中経過と止める印。エージェントと同じものを渡す。
     settings_path は config.toml の場所。渡すと、設定を読み書きする口ができる。
     """
+
+    progress = progress or Progress()
 
     def existing_chat(chat_id: int) -> dict:
         chat = store.get_chat(chat_id)
@@ -76,10 +81,21 @@ def create_app(
     @app.get("/chats/{chat_id}")
     def get_chat(chat_id: int) -> dict:
         chat = existing_chat(chat_id)
+        # 発言を先に読む。逆だと、記録された直後の答えが、途中経過と二重に見えることがある。
+        messages = store.messages(chat_id)
         return chat | {
-            "messages": store.messages(chat_id),
+            "messages": messages,
             "operations": store.operations(chat_id),
+            "progress": progress.get(chat_id),
         }
+
+    @app.post("/chats/{chat_id}/stop")
+    def stop_chat(chat_id: int) -> dict:
+        """作業を止めるよう伝える。止まるのは、モデルの次の 1 行か、実行中のツールが終わったとき。"""
+        existing_chat(chat_id)
+        if not progress.request_stop(chat_id):
+            raise HTTPException(status_code=409, detail="作業中ではない。")
+        return {"id": chat_id}
 
     @app.post("/chats/{chat_id}/messages")
     def send_message(chat_id: int, body: MessageIn, background: BackgroundTasks) -> dict:

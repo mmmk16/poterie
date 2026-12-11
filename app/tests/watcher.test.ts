@@ -46,6 +46,13 @@ test("前面でそのチャットを開いているときだけ、通知しな�
   expect(shouldNotify(chat(1, "done"), { focused: false, openChatId: 1 })).toBe(true);
 });
 
+test("自分で中止したチャットは、通知しない", () => {
+  const view = { focused: false, openChatId: null, stoppedChatIds: new Set([1]) };
+
+  expect(shouldNotify(chat(1, "interrupted"), view)).toBe(false);
+  expect(shouldNotify(chat(2, "interrupted"), view)).toBe(true);
+});
+
 test("作業中の数を数える", () => {
   expect(workingCount([chat(1, "working"), chat(2, "done"), chat(3, "working")])).toBe(2);
 });

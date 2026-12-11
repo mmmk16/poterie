@@ -334,6 +334,14 @@ input[type="checkbox"] {
   background: var(--accent);
   color: var(--on-accent);
 }
+/* 中止は、いちばん選ばれる操作ではないので、目立つ色にしない。 */
+.composer button.stop {
+  background: var(--control);
+  color: var(--text);
+  box-shadow:
+    0 0 0 0.5px var(--tertiary),
+    0 1px 1px rgb(0 0 0 / 8%);
+}
 .composer button:disabled {
   opacity: 0.45;
 }

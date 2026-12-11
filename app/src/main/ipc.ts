@@ -25,6 +25,8 @@ async function pick(options: OpenDialogOptions): Promise<string | null> {
 export interface IpcActions {
   getState(): AppState;
   setOpenChat(id: number | null): void;
+  /** 人間が中止を選んだことを覚える（stopped が偽なら忘れる）。終わったときに通知しないため。 */
+  noteStopped(id: number, stopped: boolean): void;
   /** 設定を保存してコアを起動し直す。値が誤っていれば、理由を持つ例外。 */
   applySettings(settings: Settings): Promise<ApplyOutcome>;
 }
@@ -38,6 +40,12 @@ export function registerIpc(client: CoreClient, actions: IpcActions): void {
   ipcMain.handle(CHANNELS.sendMessage, (_event, id: number, message: string) =>
     settle(client.sendMessage(Number(id), String(message))),
   );
+  ipcMain.handle(CHANNELS.stopChat, async (_event, id: number) => {
+    actions.noteStopped(Number(id), true);
+    const result = await settle(client.stopChat(Number(id)));
+    if (!result.ok) actions.noteStopped(Number(id), false); // 断られたら、通知は今までどおり出す
+    return result;
+  });
   ipcMain.on(CHANNELS.setOpenChat, (_event, id: number | null) =>
     actions.setOpenChat(id === null ? null : Number(id)),
   );

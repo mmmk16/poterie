@@ -31,6 +31,7 @@ const client = new CoreClient(() => readConnection(connectionFile));
 let state: AppState = { core: { state: "stopped", note: "" }, chats: [], toolboxNote: "", llmNote: "" };
 let seen: Chat[] | null = null; // 前回の一覧。通知するかどうかを決めるのに使う
 let openChatId: number | null = null;
+const stoppedChatIds = new Set<number>(); // 人間が自分で中止したチャット。終わっても通知しない
 let window: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 let sidebarVisible = true;
@@ -78,7 +79,8 @@ async function poll(): Promise<void> {
   }
   const focused = window !== null && window.isVisible() && window.isFocused();
   for (const chat of finishedChats(seen, chats)) {
-    if (shouldNotify(chat, { focused, openChatId })) notify(chat);
+    if (shouldNotify(chat, { focused, openChatId, stoppedChatIds })) notify(chat);
+    stoppedChatIds.delete(chat.id);
   }
   seen = chats;
   publish({ chats, llmNote });
@@ -186,7 +188,7 @@ function openOutside(url: string): void {
 function refreshMenu(): void {
   const template = menuTemplate(
     APP_NAME,
-    { openSettings, newChat, toggleSidebar },
+    { openSettings, newChat, stopChat, toggleSidebar },
     { sidebarVisible, fullScreen: window?.isFullScreen() ?? false },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -195,6 +197,11 @@ function refreshMenu(): void {
 function newChat(): void {
   showWindow();
   window?.webContents.send(CHANNELS.newChat);
+}
+
+/** どのチャットを開いているかは画面が知っているので、画面に頼む。 */
+function stopChat(): void {
+  window?.webContents.send(CHANNELS.stopRequested);
 }
 
 function toggleSidebar(): void {
@@ -257,6 +264,8 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc(client, {
       getState: () => state,
       setOpenChat: (id) => (openChatId = id),
+      noteStopped: (id, stopped) =>
+        stopped ? stoppedChatIds.add(id) : stoppedChatIds.delete(id),
       applySettings,
     });
     refreshMenu();

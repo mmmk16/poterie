@@ -6,6 +6,8 @@ import type { Chat } from "./types";
 export interface View {
   focused: boolean;
   openChatId: number | null;
+  /** 人間が自分で中止したチャット。結果を知っているので、知らせない。 */
+  stoppedChatIds?: ReadonlySet<number>;
 }
 
 /**
@@ -24,8 +26,9 @@ export function finishedChats(previous: Chat[] | null, current: Chat[]): Chat[] 
   });
 }
 
-/** 前面でそのチャットを開いていれば、もう見えているので知らせない。 */
+/** 前面でそのチャットを開いているか、自分で中止したのなら、知らせない。 */
 export function shouldNotify(chat: Chat, view: View): boolean {
+  if (view.stoppedChatIds?.has(chat.id)) return false;
   return !(view.focused && view.openChatId === chat.id);
 }
 

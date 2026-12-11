@@ -49,6 +49,10 @@ export class CoreClient {
     return (await this.request<{ id: number }>("POST", `/chats/${id}/messages`, { message })).id;
   }
 
+  async stopChat(id: number): Promise<number> {
+    return (await this.request<{ id: number }>("POST", `/chats/${id}/stop`)).id;
+  }
+
   toolbox(): Promise<Availability> {
     return this.request("GET", "/toolbox");
   }

@@ -17,6 +17,7 @@ const api: PoterieApi = {
   getChat: (id) => ipcRenderer.invoke(CHANNELS.getChat, id),
   createChat: (message) => ipcRenderer.invoke(CHANNELS.createChat, message),
   sendMessage: (id, message) => ipcRenderer.invoke(CHANNELS.sendMessage, id, message),
+  stopChat: (id) => ipcRenderer.invoke(CHANNELS.stopChat, id),
   getSettings: () => ipcRenderer.invoke(CHANNELS.getSettings),
   applySettings: (settings) => ipcRenderer.invoke(CHANNELS.applySettings, settings),
   getBlockedHosts: () => ipcRenderer.invoke(CHANNELS.getBlockedHosts),
@@ -25,6 +26,7 @@ const api: PoterieApi = {
   setOpenChat: (id) => ipcRenderer.send(CHANNELS.setOpenChat, id),
   onOpenChat: (listener) => listen(CHANNELS.openChat, listener),
   onNewChat: (listener) => listen(CHANNELS.newChat, listener),
+  onStopRequested: (listener) => listen(CHANNELS.stopRequested, listener),
   onSidebar: (listener) => listen(CHANNELS.sidebar, listener),
 };
 

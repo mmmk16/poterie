@@ -5,10 +5,12 @@ interface Props {
   placeholder: string;
   /** 送る。失敗したら理由を返し、成功したら null。 */
   onSend(text: string): Promise<string | null>;
+  /** 渡すと、「送信」の場所に「中止」を出す。作業中に渡す。 */
+  onStop?: () => void;
 }
 
 /** 入力欄。Enter で送り、Shift+Enter で改行する。 */
-export function Composer({ disabled, placeholder, onSend }: Props) {
+export function Composer({ disabled, placeholder, onSend, onStop }: Props) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
@@ -42,9 +44,15 @@ export function Composer({ disabled, placeholder, onSend }: Props) {
           onChange={(event) => setText(event.target.value)}
           onKeyDown={onKeyDown}
         />
-        <button onClick={() => void send()} disabled={disabled || sending || !text.trim()}>
-          送信
-        </button>
+        {onStop ? (
+          <button className="stop" onClick={onStop}>
+            中止
+          </button>
+        ) : (
+          <button onClick={() => void send()} disabled={disabled || sending || !text.trim()}>
+            送信
+          </button>
+        )}
       </div>
     </div>
   );

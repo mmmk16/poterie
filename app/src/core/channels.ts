@@ -6,6 +6,7 @@ export const CHANNELS = {
   getChat: "chat:get",
   createChat: "chat:create",
   sendMessage: "chat:send",
+  stopChat: "chat:stop",
   getSettings: "settings:get",
   applySettings: "settings:apply",
   getBlockedHosts: "settings:blocked",
@@ -14,5 +15,6 @@ export const CHANNELS = {
   setOpenChat: "view:open-chat",
   openChat: "chat:open",
   newChat: "chat:new",
+  stopRequested: "chat:stop-requested",
   sidebar: "view:sidebar",
 } as const;

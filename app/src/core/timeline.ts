@@ -32,6 +32,8 @@ export function timeline(chat: ChatDetail): TimelineItem[] {
       items.push({ kind: message.role, text: message.content });
     }
   }
+  // 作業中は、できているところまでの答えを末尾に出す。
+  if (chat.progress?.text) items.push({ kind: "assistant", text: chat.progress.text });
   return items;
 }
 

@@ -22,9 +22,17 @@ export interface Operation {
   ok: boolean;
 }
 
+/** 作業中の途中経過。text はできているところまでの答え、activity はいましていること。 */
+export interface Progress {
+  text: string;
+  activity: string;
+}
+
 export interface ChatDetail extends Chat {
   messages: Message[];
   operations: Operation[];
+  /** 作業中でなければ null。 */
+  progress: Progress | null;
 }
 
 /** 部品（コンテナのツール、推論サーバ）が使えるか。note は使えない理由。 */
@@ -82,6 +90,8 @@ export interface PoterieApi {
   getChat(id: number): Promise<Result<ChatDetail>>;
   createChat(message: string): Promise<Result<number>>;
   sendMessage(id: number, message: string): Promise<Result<number>>;
+  /** 作業を中止する。止まるまでに少しかかることがある。 */
+  stopChat(id: number): Promise<Result<number>>;
   getSettings(): Promise<Result<Settings>>;
   /** 検証して保存し、コアを起動し直す。作業中のチャットがあれば、先に人間に確かめる。 */
   applySettings(settings: Settings): Promise<Result<ApplyOutcome>>;
@@ -93,6 +103,8 @@ export interface PoterieApi {
   onOpenChat(listener: (id: number) => void): () => void;
   /** メニューの「新規チャット」が選ばれた。 */
   onNewChat(listener: () => void): () => void;
+  /** メニューの「中止」が選ばれた。 */
+  onStopRequested(listener: () => void): () => void;
   /** メニューの「サイドバーを隠す／表示」が選ばれた。 */
   onSidebar(listener: (visible: boolean) => void): () => void;
 }

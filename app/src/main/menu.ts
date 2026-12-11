@@ -5,6 +5,8 @@ import type { MenuItemConstructorOptions } from "electron";
 export interface MenuActions {
   openSettings(): void;
   newChat(): void;
+  /** 開いているチャットの作業を中止する。 */
+  stopChat(): void;
   toggleSidebar(): void;
 }
 
@@ -41,6 +43,8 @@ export function menuTemplate(
       label: "ファイル",
       submenu: [
         { label: "新規チャット", accelerator: "Command+N", click: actions.newChat },
+        // ⌘. は、macOS で「取り消し」に使う近道。
+        { label: "中止", accelerator: "Command+.", click: actions.stopChat },
         { type: "separator" },
         { label: "ウインドウを閉じる", role: "close" },
       ],

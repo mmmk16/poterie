@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type UIEvent } from "react";
 import Markdown from "react-markdown";
 import { timeline, type TimelineItem } from "../../core/timeline";
 import type { ChatDetail } from "../../core/types";
@@ -6,6 +6,8 @@ import { Composer } from "./Composer";
 import { STATE_LABELS } from "./labels";
 
 const POLL_MS = 1000;
+const NEAR_BOTTOM_PX = 40;
+const WORKING_POLL_MS = 250; // 作業中は、答えが伸びるのが見えるように短くする
 
 interface Props {
   /** 番号ならそのチャット、"new" なら新しいチャットの入力。 */
@@ -20,33 +22,44 @@ export function ChatView({ selection, ready, onCreated }: Props) {
   const [chat, setChat] = useState<ChatDetail | null>(null);
   const [error, setError] = useState("");
   const bottom = useRef<HTMLDivElement>(null);
+  const following = useRef(true); // いちばん下を見ているか。上を読み返している間は、引き戻さない
 
   useEffect(() => {
     if (selection === "new") return;
     let active = true;
+    let timer: ReturnType<typeof setTimeout>;
     async function load() {
       const result = await window.poterie.getChat(Number(selection));
       if (!active) return;
       if (result.ok) setChat(result.value);
       setError(result.ok ? "" : result.error);
+      const working = result.ok && result.value.state === "working";
+      timer = setTimeout(() => void load(), working ? WORKING_POLL_MS : POLL_MS);
     }
     void load();
-    const timer = setInterval(() => void load(), POLL_MS);
     return () => {
       active = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [selection]);
 
   const items = chat === null ? [] : timeline(chat);
   const working = chat?.state === "working";
 
-  // 新しい発言や操作が増えたら、いちばん下まで送る。
+  const progress = chat?.progress ?? null;
+
+  // 新しい発言や操作が増えたら、また途中の答えが伸びたら、いちばん下まで送る。
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [items.length, working]);
+    if (following.current) bottom.current?.scrollIntoView({ block: "end" });
+  }, [items.length, working, progress?.text.length, progress?.activity]);
+
+  function onScroll(event: UIEvent<HTMLElement>) {
+    const view = event.currentTarget;
+    following.current = view.scrollHeight - view.scrollTop - view.clientHeight < NEAR_BOTTOM_PX;
+  }
 
   async function send(text: string): Promise<string | null> {
+    following.current = true; // 送ったら、答えが出るところを見せる
     if (selection === "new") {
       const result = await window.poterie.createChat(text);
       if (result.ok) onCreated(result.value);
@@ -57,14 +70,25 @@ export function ChatView({ selection, ready, onCreated }: Props) {
     return result.ok ? null : result.error;
   }
 
+  async function stop() {
+    if (selection === "new" || !working) return;
+    const result = await window.poterie.stopChat(selection);
+    setError(result.ok ? "" : result.error);
+  }
+
+  // メニューの「中止」（⌘.）。いつも最新の stop を呼ぶ。
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => window.poterie.onStopRequested(() => void stopRef.current()), []);
+
   return (
     <>
-      <section className="timeline">
+      <section className="timeline" onScroll={onScroll}>
         {selection === "new" && <p className="hint">頼みたいことを書いてください。</p>}
         {items.map((item, index) => (
           <Item key={index} item={item} />
         ))}
-        {working && <p className="working">作業中…</p>}
+        {working && <p className="working">{progress?.activity || "作業中…"}</p>}
         {chat !== null && (chat.state === "failed" || chat.state === "interrupted") && (
           <p className={`outcome ${chat.state}`}>
             {STATE_LABELS[chat.state]}
@@ -78,6 +102,7 @@ export function ChatView({ selection, ready, onCreated }: Props) {
         disabled={!ready || working}
         placeholder={working ? "作業が終わるまでお待ちください" : "依頼を書く（Enter で送信、Shift+Enter で改行）"}
         onSend={send}
+        onStop={working ? stop : undefined}
       />
     </>
   );

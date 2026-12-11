@@ -4,8 +4,9 @@ import json
 import threading
 from collections.abc import Sequence
 
-from poterie.llm import LLM, ToolCall
+from poterie.llm import LLM, Stopped, ToolCall
 from poterie.memory import Memory
+from poterie.progress import Progress
 from poterie.store import DONE, FAILED, INTERRUPTED, WORKING, Store
 from poterie.tools import Tools
 
@@ -41,6 +42,7 @@ NETWORK_LIMITED = """\
 NO_FOLDERS = "フォルダは設定されていないので、shell、read_file、write_file は使えません。"
 
 NOTE_LENGTH = 80
+STOPPED_NOTE = "中止しました"
 INTERRUPTED_RESULT = "中断されたため、このツールは実行されなかった。"
 
 
@@ -56,7 +58,9 @@ class Agent:
         max_turns: int,
         folders: Sequence[str] = (),
         allowed_hosts: Sequence[str] = (),
+        progress: Progress | None = None,
     ):
+        self.progress = progress or Progress()  # 途中経過と、チャットごとの止める印
         self._folders = folders
         self._allowed_hosts = allowed_hosts
         self._stopping = threading.Event()
@@ -74,10 +78,13 @@ class Agent:
         """チャットの続きを進める。結果は状態と発言として保存する。"""
         if not self._stopping.is_set():
             self._store.set_state(chat_id, WORKING)
+        self.progress.begin(chat_id)
         try:
             state, note = self._loop(chat_id)
         except Exception as error:  # 失敗の理由を人間が読めるように、状態に残す
             state, note = FAILED, str(error)
+        finally:
+            self.progress.end(chat_id)
         if self._stopping.is_set():
             # 終了の片付けで実行先が消えると、ツールは失敗して先へ進んでしまう。
             # その結果で「中断」を上書きしない。
@@ -86,21 +93,45 @@ class Agent:
 
     def _loop(self, chat_id: int) -> tuple[str, str]:
         for _ in range(self._max_turns):
-            if self._stopping.is_set():
-                return INTERRUPTED, ""
-            reply = self._llm.complete(self._messages(chat_id), self._tools.definitions())
+            if self._should_stop(chat_id):
+                return INTERRUPTED, STOPPED_NOTE
+            try:
+                reply = self._llm.complete(
+                    self._messages(chat_id),
+                    self._tools.definitions(),
+                    on_text=lambda text: self.progress.append(chat_id, text),
+                    should_stop=lambda: self._should_stop(chat_id),
+                )
+            except Stopped as stopped:
+                if stopped.content:  # 途中までの答えは、発言として残す
+                    self._record(chat_id, stopped.content)
+                return INTERRUPTED, STOPPED_NOTE
             if not reply.tool_calls:
-                self._store.add_message(chat_id, "assistant", reply.content)
+                self._record(chat_id, reply.content)
                 return DONE, _first_line(reply.content)
-            self._store.add_message(
-                chat_id, "assistant", reply.content, tool_calls=[_dump(c) for c in reply.tool_calls]
-            )
+            self._record(chat_id, reply.content, [_dump(call) for call in reply.tool_calls])
             for call in reply.tool_calls:
+                if self._should_stop(chat_id):
+                    # 残りは実行しない。結果のない呼び出しは、次の発言のときに補われる。
+                    return INTERRUPTED, STOPPED_NOTE
                 self._execute(chat_id, call)
         return FAILED, f"{self._max_turns} 周しても答えが出なかったので打ち切った。"
 
+    def _should_stop(self, chat_id: int) -> bool:
+        """コアの終了が始まったか、人間がこのチャットを中止した。"""
+        return self._stopping.is_set() or self.progress.stop_requested(chat_id)
+
+    def _record(self, chat_id: int, content: str, tool_calls: list[dict] | None = None) -> None:
+        """モデルの発言を記録し、途中経過の答えを空にする。同じ文が二重に見えないようにする。"""
+        self._store.add_message(chat_id, "assistant", content, tool_calls=tool_calls)
+        self.progress.reset_text(chat_id)
+
     def _execute(self, chat_id: int, call: ToolCall) -> None:
-        result = self._tools.call(call.name, call.arguments)
+        self.progress.set_activity(chat_id, f"{_describe(call)} を実行中")
+        try:
+            result = self._tools.call(call.name, call.arguments)
+        finally:
+            self.progress.set_activity(chat_id, "")
         self._store.add_operation(chat_id, call.name, call.arguments, result.log, result.ok)
         self._store.add_message(chat_id, "tool", result.output, tool_call_id=call.id)
 
@@ -159,6 +190,17 @@ def _fill_missing_results(history: list[dict]) -> list[dict]:
         waiting += [call["id"] for call in message.get("tool_calls", [])]
         filled.append(message)
     return filled
+
+
+def _describe(call: ToolCall) -> str:
+    """「shell：ls -la」のような一行。引数は、最初の文字列の 1 行目だけを出す。"""
+    first = next((value for value in call.arguments.values() if isinstance(value, str)), None)
+    if first is None:
+        return call.name
+    line, _, rest = first.partition("\n")
+    if len(line) > NOTE_LENGTH:
+        return f"{call.name}：{line[:NOTE_LENGTH]}…"
+    return f"{call.name}：{line}{' …' if rest else ''}"
 
 
 def _dump(call: ToolCall) -> dict:

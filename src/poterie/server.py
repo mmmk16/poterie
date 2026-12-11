@@ -114,6 +114,7 @@ def start(
             blocked=sandbox.blocked if started else list,
             llm_note=llm_server.note,
             settings_path=config.config_path,
+            progress=agent.progress,
         ),
         socket=listener,
         agent=agent,

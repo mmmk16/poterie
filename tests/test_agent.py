@@ -2,7 +2,8 @@ import pytest
 
 from poterie.agent import Agent
 from poterie.executor import Unavailable
-from poterie.llm import Reply, ToolCall
+from poterie.llm import Reply, Stopped, ToolCall
+from poterie.progress import Progress
 from poterie.memory import Memory
 from poterie.store import DONE, FAILED, INTERRUPTED, Store
 from poterie.tools import Tools
@@ -15,13 +16,17 @@ class FakeLLM:
         self._replies = list(replies)
         self.requests = []
 
-    def complete(self, messages, tools):
+    def complete(self, messages, tools, on_text=None, should_stop=None):
         self.requests.append(messages)
         reply = self._replies[0]
         if len(self._replies) > 1:
             self._replies.pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if callable(reply):  # 逐次の途中で何かをしたいテスト用
+            return reply(on_text, should_stop)
+        if on_text and reply.content:
+            on_text(reply.content)
         return reply
 
 
@@ -247,3 +252,92 @@ def test_system_prompt_says_network_is_closed_without_allowed_hosts(store, memor
     Agent(store, memory, llm, tools, max_turns=20, folders=("/work/a",)).run(chat_id)
 
     assert "外のネットワークには繋がりません" in llm.requests[0][0]["content"]
+
+
+def test_progress_shows_the_growing_answer_and_is_cleared_at_the_end(store, memory):
+    progress = Progress()
+    seen = []
+
+    def answer(on_text, should_stop):
+        on_text("途中")
+        seen.append(progress.get(1))
+        on_text("まで")
+        return Reply("途中まで")
+
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+    Agent(store, memory, FakeLLM(answer), tools, max_turns=20, progress=progress).run(chat_id)
+
+    assert seen == [{"text": "途中", "activity": ""}]
+    assert progress.get(chat_id) is None
+
+
+def test_progress_names_the_tool_that_is_running(store, memory):
+    progress = Progress()
+    llm = FakeLLM(update_memory("好きな色は青\n二行目"), Reply("覚えました"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "覚えて")
+    tools = Tools(memory, Unavailable("実行先なし"))
+    seen = []
+    original = tools.call
+
+    def call_and_look(name, arguments):
+        seen.append(progress.get(chat_id))
+        return original(name, arguments)
+
+    tools.call = call_and_look
+
+    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+
+    assert seen == [{"text": "", "activity": "memory_update：好きな色は青 … を実行中"}]
+
+
+def test_stopping_while_the_model_answers_keeps_the_partial_answer(store, memory):
+    progress = Progress()
+
+    def answer(on_text, should_stop):
+        on_text("ここまで書いた")
+        progress.request_stop(1)
+        assert should_stop()
+        raise Stopped("ここまで書いた")
+
+    llm = FakeLLM(answer)
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+
+    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+
+    chat = store.get_chat(chat_id)
+    assert (chat["state"], chat["note"]) == (INTERRUPTED, "中止しました")
+    assert store.messages(chat_id)[-1]["content"] == "ここまで書いた"
+    assert len(llm.requests) == 1
+
+
+def test_stopping_between_tools_skips_the_rest(store, memory):
+    progress = Progress()
+    two_calls = Reply(
+        content="",
+        tool_calls=[
+            ToolCall("c1", "memory_update", {"text": "一つ目"}),
+            ToolCall("c2", "memory_update", {"text": "二つ目"}),
+        ],
+    )
+    llm = FakeLLM(two_calls, Reply("ここまで来てはいけない"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+    original = tools.call
+
+    def call_then_stop(name, arguments):
+        progress.request_stop(chat_id)
+        return original(name, arguments)
+
+    tools.call = call_then_stop
+
+    Agent(store, memory, llm, tools, max_turns=20, progress=progress).run(chat_id)
+
+    assert memory.read() == "一つ目"
+    assert store.get_chat(chat_id)["state"] == INTERRUPTED
+    assert len(llm.requests) == 1

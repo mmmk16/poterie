@@ -80,6 +80,15 @@ test("設定の取得と保存、塞がれた宛先", async () => {
   expect(blocked).toEqual(["example.com"]);
 });
 
+test("中止は、そのチャットの stop を呼ぶ", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: 3 });
+
+  await new CoreClient(connected, fetcher).stopChat(3);
+
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/chats/3/stop");
+  expect(calls[0].init.method).toBe("POST");
+});
+
 test("コアが断ったら、その理由を持つ CoreError", async () => {
   const { fetcher } = fakeFetch(409, { detail: "まだ作業中。" });
 
