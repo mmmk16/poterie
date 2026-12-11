@@ -30,6 +30,8 @@ export interface IpcActions {
   noteStopped(id: number, stopped: boolean): void;
   /** 設定を保存してコアを起動し直す。値が誤っていれば、理由を持つ例外。 */
   applySettings(settings: Settings): Promise<ApplyOutcome>;
+  /** 一覧の行の右クリックメニューを出す。 */
+  showChatMenu(id: number): void;
 }
 
 export function registerIpc(client: CoreClient, actions: IpcActions): void {
@@ -54,6 +56,7 @@ export function registerIpc(client: CoreClient, actions: IpcActions): void {
   ipcMain.on(CHANNELS.setOpenChat, (_event, id: number | null) =>
     actions.setOpenChat(id === null ? null : Number(id)),
   );
+  ipcMain.on(CHANNELS.showChatMenu, (_event, id: number) => actions.showChatMenu(Number(id)));
 
   // 設定。値の検証はコアが行うので、ここでは受けたものをそのまま渡す。
   ipcMain.handle(CHANNELS.getSettings, () => settle(client.getSettings()));

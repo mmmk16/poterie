@@ -26,6 +26,12 @@ export function finishedChats(previous: Chat[] | null, current: Chat[]): Chat[] 
   });
 }
 
+/** 前回の一覧にあって今はないチャットの番号。アプリからでも CLI からでも、削除されたもの。 */
+export function removedChatIds(previous: Chat[] | null, current: Chat[]): number[] {
+  const now = new Set(current.map((chat) => chat.id));
+  return (previous ?? []).filter((chat) => !now.has(chat.id)).map((chat) => chat.id);
+}
+
 /** 前面でそのチャットを開いているか、自分で中止したのなら、知らせない。 */
 export function shouldNotify(chat: Chat, view: View): boolean {
   if (view.stoppedChatIds?.has(chat.id)) return false;

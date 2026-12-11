@@ -229,3 +229,24 @@ def test_stop_is_refused_when_nothing_is_running(progress_client, store):
 
     assert client.post(f"/chats/{chat_id}/stop").status_code == 409
     assert client.post("/chats/999/stop").status_code == 404
+
+
+def test_delete_chat(client, store):
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+
+    assert client.delete(f"/chats/{chat_id}").json() == {"id": chat_id}
+
+    assert client.get(f"/chats/{chat_id}").status_code == 404
+    assert client.get("/chats").json() == []
+
+
+def test_delete_is_refused_while_working_or_for_an_unknown_chat(client, store):
+    chat_id = store.create_chat("依頼", state=WORKING)
+
+    refused = client.delete(f"/chats/{chat_id}")
+
+    assert refused.status_code == 409
+    assert "中止" in refused.json()["detail"]
+    assert store.get_chat(chat_id) is not None
+    assert client.delete("/chats/999").status_code == 404

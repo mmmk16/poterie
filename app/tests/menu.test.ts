@@ -5,6 +5,7 @@ const actions: MenuActions = {
   openSettings() {},
   newChat() {},
   stopChat() {},
+  deleteChat() {},
   toggleSidebar() {},
 };
 
@@ -58,4 +59,12 @@ test("フルスクリーンの項目名も、今の状態を映す", () => {
 
   expect(label(false)).toBe("フルスクリーンにする");
   expect(label(true)).toBe("フルスクリーンを解除");
+});
+
+test("「チャットを削除…」はファイルメニューにあり、近道は付けない", () => {
+  const remove = items(build()[1]).find((item) => item.label === "チャットを削除…");
+
+  // ⌘⌫ は入力欄で「行頭まで消す」に使うので、近道にしない。
+  expect(remove).toBeDefined();
+  expect(remove?.accelerator).toBeUndefined();
 });

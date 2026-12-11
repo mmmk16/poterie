@@ -45,6 +45,7 @@ def core(config):
             ("POST", "/chats"): {"id": 3},
             ("GET", "/chats/3"): CHAT,
             ("POST", "/chats/3/messages"): {"id": 3},
+            ("DELETE", "/chats/3"): {"id": 3},
             ("GET", "/memory"): {"text": "好きな色は青", "limit": 2200},
             ("GET", "/toolbox"): {"available": False, "note": "Docker が動いていない"},
             ("GET", "/toolbox/blocked"): {"hosts": ["example.com", "www.python.org"]},
@@ -114,6 +115,16 @@ def test_chat_show_prints_conversation_and_operations(config, core, capsys):
     assert "poterie: 覚えました" in out
     assert "memory_update" in out and "+好きな色は青" in out
     assert "memory.md を更新した（6/2200 文字）" not in out
+
+
+def test_chat_delete(config, core, capsys):
+    transport, requests = core
+
+    code, out = run(["chat", "delete", "3"], config, transport, capsys)
+
+    assert code == 0
+    assert (requests[0].method, requests[0].url.path) == ("DELETE", "/chats/3")
+    assert "チャット 3 を削除しました" in out
 
 
 def test_memory_show(config, core, capsys):

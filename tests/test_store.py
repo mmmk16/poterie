@@ -94,3 +94,36 @@ def test_begin_work_succeeds_only_once(store):
     assert store.begin_work(chat_id) is True
     assert store.begin_work(chat_id) is False
     assert store.get_chat(chat_id)["state"] == WORKING
+
+
+def test_delete_chat_removes_its_messages_and_operations_only(store):
+    kept = store.create_chat("残す")
+    store.add_message(kept, "user", "残る発言")
+    gone = store.create_chat("消す")
+    store.add_message(gone, "user", "消える発言")
+    store.add_operation(gone, "shell", {"command": "ls"}, "a.txt", ok=True)
+
+    assert store.delete_chat(gone) is True
+
+    assert store.get_chat(gone) is None
+    assert store.messages(gone) == []
+    assert store.operations(gone) == []
+    assert [chat["id"] for chat in store.list_chats()] == [kept]
+    assert len(store.messages(kept)) == 1
+
+
+def test_delete_chat_leaves_a_working_chat(store):
+    chat_id = store.create_chat("依頼", state=WORKING)
+    store.add_message(chat_id, "user", "依頼")
+
+    assert store.delete_chat(chat_id) is False
+
+    assert store.get_chat(chat_id) is not None
+    assert len(store.messages(chat_id)) == 1
+
+
+def test_deleted_id_is_not_reused(store):
+    first = store.create_chat("消す")
+    store.delete_chat(first)
+
+    assert store.create_chat("次") > first

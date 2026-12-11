@@ -1,6 +1,13 @@
 import { expect, test } from "vitest";
 import type { Chat, ChatState } from "../src/core/types";
-import { finishedChats, shouldNotify, trayTitle, waitingCount, workingCount } from "../src/core/watcher";
+import {
+  finishedChats,
+  removedChatIds,
+  shouldNotify,
+  trayTitle,
+  waitingCount,
+  workingCount,
+} from "../src/core/watcher";
 
 const chat = (id: number, state: ChatState, updated_at = "t0"): Chat => ({
   id,
@@ -77,4 +84,11 @@ test("絵がないときは、名前を文字で出す", () => {
 
 test("作業中の数を数える", () => {
   expect(workingCount([chat(1, "working"), chat(2, "done"), chat(3, "working")])).toBe(2);
+});
+
+test("前の一覧にあって今はないチャットを、消えたものとして返す", () => {
+  const before = [chat(1, "done"), chat(2, "done"), chat(3, "done")];
+
+  expect(removedChatIds(before, [chat(2, "done"), chat(4, "done")])).toEqual([1, 3]);
+  expect(removedChatIds(null, [chat(2, "done")])).toEqual([]);
 });

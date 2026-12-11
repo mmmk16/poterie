@@ -18,5 +18,7 @@ export const CHANNELS = {
   openChat: "chat:open",
   newChat: "chat:new",
   stopRequested: "chat:stop-requested",
+  showChatMenu: "chat:menu",
+  chatDeleted: "chat:deleted",
   sidebar: "view:sidebar",
 } as const;

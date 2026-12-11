@@ -1,4 +1,4 @@
-"""SQLite への保存。チャット、発言、操作の記録を全量残す。"""
+"""SQLite への保存。チャット、発言、操作の記録を全量残す。人間が削除したチャットの分だけ消える。"""
 
 import json
 import sqlite3
@@ -102,6 +102,23 @@ class Store:
                 (INTERRUPTED, _now(), WORKING),
             ).rowcount
         )
+
+    def delete_chat(self, chat_id: int) -> bool:
+        """チャットを、発言と操作の記録ごと消す。作業中なら何も消さず False を返す。
+
+        確認と削除を 1 つのトランザクションで行うので、消している間に作業が始まることはない。
+        """
+
+        def delete(db: sqlite3.Connection) -> bool:
+            deleted = db.execute(
+                "DELETE FROM chats WHERE id = ? AND state != ?", (chat_id, WORKING)
+            ).rowcount
+            if deleted:
+                db.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))
+                db.execute("DELETE FROM operations WHERE chat_id = ?", (chat_id,))
+            return deleted == 1
+
+        return self._write(delete)
 
     def add_message(
         self,

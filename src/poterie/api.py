@@ -89,6 +89,14 @@ def create_app(
             "progress": progress.get(chat_id),
         }
 
+    @app.delete("/chats/{chat_id}")
+    def delete_chat(chat_id: int) -> dict:
+        """チャットを、発言と操作の記録ごと消す。取り消せない。"""
+        existing_chat(chat_id)
+        if not store.delete_chat(chat_id):
+            raise HTTPException(status_code=409, detail="作業中。中止してから削除すること。")
+        return {"id": chat_id}
+
     @app.post("/chats/{chat_id}/stop")
     def stop_chat(chat_id: int) -> dict:
         """作業を止めるよう伝える。止まるのは、モデルの次の 1 行か、実行中のツールが終わったとき。"""

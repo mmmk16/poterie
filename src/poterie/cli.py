@@ -67,6 +67,9 @@ def _parser() -> argparse.ArgumentParser:
     show = chat.add_parser("show", help="会話と操作の記録を見る")
     show.add_argument("id", type=int)
     show.set_defaults(run=_chat_show)
+    delete = chat.add_parser("delete", help="チャットを、会話と操作の記録ごと削除する（取り消せない）")
+    delete.add_argument("id", type=int)
+    delete.set_defaults(run=_chat_delete)
 
     memory = groups.add_parser("memory", help="memory.md").add_subparsers(required=True)
     memory.add_parser("show", help="memory.md の中身を見る").set_defaults(run=_memory_show)
@@ -129,6 +132,12 @@ def _chat_send(args, config, transport) -> int:
 def _chat_list(args, config, transport) -> int:
     for chat in _request(config, transport, "GET", "/chats"):
         print(f"{chat['id']:>3} ［{STATE_LABELS[chat['state']]}］ {chat['title']} — {chat['note']}")
+    return 0
+
+
+def _chat_delete(args, config, transport) -> int:
+    _request(config, transport, "DELETE", f"/chats/{args.id}")
+    print(f"チャット {args.id} を削除しました。")
     return 0
 
 

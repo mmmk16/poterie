@@ -29,6 +29,8 @@ const api: PoterieApi = {
   onOpenChat: (listener) => listen(CHANNELS.openChat, listener),
   onNewChat: (listener) => listen(CHANNELS.newChat, listener),
   onStopRequested: (listener) => listen(CHANNELS.stopRequested, listener),
+  showChatMenu: (id) => ipcRenderer.send(CHANNELS.showChatMenu, id),
+  onChatDeleted: (listener) => listen(CHANNELS.chatDeleted, listener),
   onSidebar: (listener) => listen(CHANNELS.sidebar, listener),
 };
 

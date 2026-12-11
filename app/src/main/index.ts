@@ -10,7 +10,7 @@ import { openedAtLogin } from "../core/login";
 import { spawnCore } from "../core/process";
 import { Supervisor } from "../core/supervisor";
 import type { AppState, ApplyOutcome, Chat, Settings } from "../core/types";
-import { finishedChats, shouldNotify, workingCount } from "../core/watcher";
+import { finishedChats, removedChatIds, shouldNotify, workingCount } from "../core/watcher";
 import { registerIpc } from "./ipc";
 import { menuTemplate } from "./menu";
 import { createTray } from "./tray";
@@ -89,6 +89,11 @@ async function poll(): Promise<void> {
     if (shouldNotify(chat, { focused, openChatId, stoppedChatIds })) notify(chat);
     stoppedChatIds.delete(chat.id);
   }
+  // 削除されたチャットを画面に伝える。開いていたら、新しいチャットの入力に戻る。
+  for (const id of removedChatIds(seen, chats)) {
+    stoppedChatIds.delete(id);
+    window?.webContents.send(CHANNELS.chatDeleted, id);
+  }
   seen = chats;
   publish({ chats, llmNote });
 }
@@ -99,7 +104,10 @@ function notify(chat: Chat): void {
   notifications.add(notification);
   notification.on("click", () => {
     showWindow();
-    window?.webContents.send(CHANNELS.openChat, chat.id);
+    // 通知のあとで削除されたチャットは、開かない。
+    if (state.chats.some((current) => current.id === chat.id)) {
+      window?.webContents.send(CHANNELS.openChat, chat.id);
+    }
   });
   notification.on("close", () => notifications.delete(notification));
   notification.show();
@@ -195,7 +203,7 @@ function openOutside(url: string): void {
 function refreshMenu(): void {
   const template = menuTemplate(
     APP_NAME,
-    { openSettings, newChat, stopChat, toggleSidebar },
+    { openSettings, newChat, stopChat, deleteChat: deleteOpenChat, toggleSidebar },
     { sidebarVisible, fullScreen: window?.isFullScreen() ?? false },
   );
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -209,6 +217,57 @@ function newChat(): void {
 /** どのチャットを開いているかは画面が知っているので、画面に頼む。 */
 function stopChat(): void {
   window?.webContents.send(CHANNELS.stopRequested);
+}
+
+function deleteOpenChat(): void {
+  if (openChatId !== null) void deleteChat(openChatId);
+}
+
+/** 一覧の行の右クリックメニュー。 */
+function showChatMenu(id: number): void {
+  if (window === null) return;
+  Menu.buildFromTemplate([{ label: "削除…", click: () => void deleteChat(id) }]).popup({ window });
+}
+
+/**
+ * 人間に確かめてから、チャットを会話と操作の記録ごと削除する。
+ *
+ * 取り消せないので、既定のボタンは「キャンセル」にする。
+ * 作業中のチャットは消せない。一覧は少し古いことがあるので、コアも断る。
+ */
+async function deleteChat(id: number): Promise<void> {
+  const chat = state.chats.find((candidate) => candidate.id === id);
+  if (chat === undefined) return;
+  showWindow(); // 隠れたウィンドウに警告を付けない
+  const parent = window;
+  if (parent === null) return;
+  if (chat.state === "working") {
+    await dialog.showMessageBox(parent, {
+      message: "作業中のチャットは削除できません",
+      detail: "中止してから、もう一度削除してください。",
+    });
+    return;
+  }
+  const answer = await dialog.showMessageBox(parent, {
+    type: "warning",
+    message: `「${chat.title}」を削除しますか？`,
+    detail: "会話と操作の記録が消えます。この操作は取り消せません。",
+    buttons: ["削除", "キャンセル"],
+    defaultId: 1,
+    cancelId: 1,
+  });
+  if (answer.response !== 0) return;
+  try {
+    await client.deleteChat(id);
+  } catch (error) {
+    await dialog.showMessageBox(parent, {
+      type: "warning",
+      message: "チャットを削除できませんでした",
+      detail: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  await poll(); // 一覧からすぐに消し、画面に伝える
 }
 
 function toggleSidebar(): void {
@@ -274,6 +333,7 @@ if (!app.requestSingleInstanceLock()) {
       noteStopped: (id, stopped) =>
         stopped ? stoppedChatIds.add(id) : stoppedChatIds.delete(id),
       applySettings,
+      showChatMenu,
     });
     refreshMenu();
     updateTray = createTray(

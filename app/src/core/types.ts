@@ -112,6 +112,10 @@ export interface PoterieApi {
   onNewChat(listener: () => void): () => void;
   /** メニューの「中止」が選ばれた。 */
   onStopRequested(listener: () => void): () => void;
+  /** 一覧の行の右クリックメニュー（「削除…」）を出す。 */
+  showChatMenu(id: number): void;
+  /** チャットが削除された。 */
+  onChatDeleted(listener: (id: number) => void): () => void;
   /** メニューの「サイドバーを隠す／表示」が選ばれた。 */
   onSidebar(listener: (visible: boolean) => void): () => void;
 }

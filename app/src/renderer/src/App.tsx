@@ -17,6 +17,10 @@ export function App() {
     const stops = [
       window.poterie.onOpenChat(setSelection), // 通知を押したとき
       window.poterie.onNewChat(() => setSelection("new")), // メニューの「新規チャット」
+      // 開いていたチャットが削除されたら、新しいチャットの入力に戻す。
+      window.poterie.onChatDeleted((id) =>
+        setSelection((current) => (current === id ? "new" : current)),
+      ),
       window.poterie.onSidebar(setSidebarVisible), // メニューの「サイドバーを隠す／表示」
     ];
     return () => stops.forEach((stop) => stop());

@@ -7,6 +7,8 @@ export interface MenuActions {
   newChat(): void;
   /** 開いているチャットの作業を中止する。 */
   stopChat(): void;
+  /** 開いているチャットを、確かめてから削除する。 */
+  deleteChat(): void;
   toggleSidebar(): void;
 }
 
@@ -45,6 +47,8 @@ export function menuTemplate(
         { label: "新規チャット", accelerator: "Command+N", click: actions.newChat },
         // ⌘. は、macOS で「取り消し」に使う近道。
         { label: "中止", accelerator: "Command+.", click: actions.stopChat },
+        // ⌘⌫ は入力欄で「行頭まで消す」に使うので、近道は付けない。
+        { label: "チャットを削除…", click: actions.deleteChat },
         { type: "separator" },
         { label: "ウインドウを閉じる", role: "close" },
       ],

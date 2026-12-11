@@ -117,3 +117,12 @@ test("isHealthy は、繋がれば真、繋がらなければ偽", async () => {
   expect(await new CoreClient(connected, fakeFetch(401, {}).fetcher).isHealthy()).toBe(false);
   expect(await new CoreClient(() => null, fakeFetch(200, {}).fetcher).isHealthy()).toBe(false);
 });
+
+test("削除は、そのチャットに DELETE を送る", async () => {
+  const { calls, fetcher } = fakeFetch(200, { id: 3 });
+
+  await new CoreClient(connected, fetcher).deleteChat(3);
+
+  expect(calls[0].url).toBe("http://127.0.0.1:4321/chats/3");
+  expect(calls[0].init.method).toBe("DELETE");
+});

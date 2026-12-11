@@ -28,6 +28,10 @@ export function Sidebar({ chats, selection, onSelect }: Props) {
             <button
               className={chat.id === selection ? "chat-row selected" : "chat-row"}
               onClick={() => onSelect(chat.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                window.poterie.showChatMenu(chat.id); // 「削除…」
+              }}
             >
               <span className="chat-title">{chat.title}</span>
               <span className={`badge ${chat.state}`}>{STATE_LABELS[chat.state]}</span>

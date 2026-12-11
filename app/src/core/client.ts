@@ -53,6 +53,11 @@ export class CoreClient {
     return (await this.request<{ id: number }>("POST", `/chats/${id}/stop`)).id;
   }
 
+  /** 会話と操作の記録ごと消す。作業中なら、理由を持つ CoreError。 */
+  async deleteChat(id: number): Promise<number> {
+    return (await this.request<{ id: number }>("DELETE", `/chats/${id}`)).id;
+  }
+
   toolbox(): Promise<Availability> {
     return this.request("GET", "/toolbox");
   }
