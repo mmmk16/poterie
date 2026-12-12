@@ -4,7 +4,8 @@ import json
 import threading
 from collections.abc import Callable, Sequence
 
-from poterie.llm import LLM, Stopped, ToolCall
+from poterie.llm import LLM, Reply, Stopped, ToolCall
+from poterie.loops import Repeats
 from poterie.progress import Progress
 from poterie.records import Records
 from poterie.store import DONE, FAILED, INTERRUPTED, WAITING, WORKING, Store
@@ -63,6 +64,25 @@ shell、read_file、write_file は、隔離されたコンテナの中で実行�
 
 NO_FOLDERS = "フォルダは設定されていないので、shell、read_file、write_file は使えません。"
 
+# 同じ呼び出しがこの回数続いたら、上限を待たずに打ち切ってまとめる。2 回目には、まず注意する。
+REPEATS_TO_GIVE_UP = 3
+REPEAT_NOTICE = (
+    "\n\n（注意：直前と同じ呼び出しで、結果も同じだった。繰り返しても変わらない。"
+    "別の方法を試すか、ここまでに分かったことで答えること。）"
+)
+# 残りがこの回数になったら、モデルに知らせる。
+TURNS_TO_WARN = 3
+TURNS_LEFT = (
+    "（コアからの知らせ）あと {remaining} 回で打ち切ります。"
+    "新しく調べ始めず、ここまでに分かったことで答えをまとめてください。"
+)
+WRAP_UP_REQUEST = (
+    "ここで作業を打ち切ります。もうツールは使えません。"
+    "これまでに分かったことで、最初の依頼に答えてください。分からなかったことは、分からなかったと書いてください。"
+)
+WRAP_UP_NOTE = "\n\n※ {reason}ので、ここまでで答えました。続きは、もう一度頼んでください。"
+WRAP_UP_MARK = "（途中で打ち切り）"
+
 NOTE_LENGTH = 80
 STOPPED_NOTE = "中止しました"
 INTERRUPTED_RESULT = "中断されたため、このツールは実行されなかった。"
@@ -111,39 +131,81 @@ class Agent:
     def _loop(self, chat_id: int) -> tuple[str, str]:
         # 触れられるのは、このチャットのプロジェクトのフォルダ・宛先・覚え書きだけ。
         place = self._workplaces(self._store.get_chat(chat_id)["project_id"])
-        for _ in range(self._max_turns):
+        repeats = Repeats()
+        for turn in range(self._max_turns):
             if self._should_stop(chat_id):
                 return INTERRUPTED, STOPPED_NOTE
             try:
-                reply = self._llm.complete(
-                    self._messages(chat_id, place),
-                    place.tools.definitions(),
-                    on_text=lambda text: self.progress.append(chat_id, text),
-                    should_stop=lambda: self._should_stop(chat_id),
-                )
+                reply = self._ask(chat_id, place, remaining=self._max_turns - turn)
             except Stopped as stopped:
-                if stopped.content:  # 途中までの答えは、発言として残す
-                    self._record(chat_id, stopped.content)
-                return INTERRUPTED, STOPPED_NOTE
-            if reply.tokens is not None:  # コンテキストの使用量として見せる
-                self._store.set_context_used(chat_id, reply.tokens)
+                return self._stopped(chat_id, stopped)
             if not reply.tool_calls:
                 self._record(chat_id, reply.content)
                 return DONE, _first_line(reply.content)
             self._record(chat_id, reply.content, [_dump(call) for call in reply.tool_calls])
             questions = []
+            going_in_circles = False
             for call in reply.tool_calls:
                 if self._should_stop(chat_id):
                     # 残りは実行しない。結果のない呼び出しは、次の発言のときに補われる。
                     return INTERRUPTED, STOPPED_NOTE
-                if self._execute(chat_id, call, place).ok and call.name == ASK_USER:
+                result, repeated = self._execute(chat_id, call, place, repeats)
+                going_in_circles = going_in_circles or repeated >= REPEATS_TO_GIVE_UP
+                if result.ok and call.name == ASK_USER:
                     questions.append(call.arguments["question"])
             if questions:
                 # 質問を発言として見せ、人間の答えを待つ。答えは、次の発言として届く。
                 question = "\n".join(questions)
                 self._record(chat_id, question)
                 return WAITING, _first_line(question)
-        return FAILED, f"{self._max_turns} 周しても答えが出なかったので打ち切った。"
+            if going_in_circles:
+                # 上限まで同じことを続けさせない。
+                return self._wrap_up(chat_id, place, "同じ操作の繰り返しになった")
+        return self._wrap_up(chat_id, place, f"上限の {self._max_turns} 周に達した")
+
+    def _ask(
+        self, chat_id: int, place: Workplace, remaining: int | None = None, wrap_up: bool = False
+    ) -> Reply:
+        """モデルに次の返答を尋ねる。wrap_up なら、ツールを渡さず、ここまでの答えを書かせる。"""
+        messages = self._messages(chat_id, place)
+        # 添える文は、この呼び出しの末尾にだけ足す。記録には残さない。
+        # 先頭のシステムプロンプトは変えない。変えると、推論サーバのキャッシュが効かなくなる。
+        if wrap_up:
+            messages.append({"role": "user", "content": WRAP_UP_REQUEST})
+        elif remaining is not None and remaining <= TURNS_TO_WARN:
+            messages.append({"role": "user", "content": TURNS_LEFT.format(remaining=remaining)})
+        reply = self._llm.complete(
+            messages,
+            [] if wrap_up else place.tools.definitions(),
+            on_text=lambda text: self.progress.append(chat_id, text),
+            should_stop=lambda: self._should_stop(chat_id),
+        )
+        if reply.tokens is not None:  # コンテキストの使用量として見せる
+            self._store.set_context_used(chat_id, reply.tokens)
+        return reply
+
+    def _stopped(self, chat_id: int, stopped: Stopped) -> tuple[str, str]:
+        if stopped.content:  # 途中までの答えは、発言として残す
+            self._record(chat_id, stopped.content)
+        return INTERRUPTED, STOPPED_NOTE
+
+    def _wrap_up(self, chat_id: int, place: Workplace, reason: str) -> tuple[str, str]:
+        """打ち切る。ツールなしでもう 1 回だけ尋ね、ここまでに分かったことを答えとして出す。
+
+        調べた結果を捨てないため。文が返らなければ、失敗にする。
+        """
+        if self._should_stop(chat_id):
+            return INTERRUPTED, STOPPED_NOTE
+        try:
+            reply = self._ask(chat_id, place, wrap_up=True)
+        except Stopped as stopped:
+            return self._stopped(chat_id, stopped)
+        except Exception as error:  # どこで失敗したかを、あとで読めるようにする
+            return FAILED, f"{reason}ので打ち切ったが、まとめの呼び出しに失敗した。{error}"
+        if not reply.content.strip():
+            return FAILED, f"{reason}ので打ち切った。まとめの答えも出なかった。"
+        self._record(chat_id, reply.content.rstrip() + WRAP_UP_NOTE.format(reason=reason))
+        return DONE, WRAP_UP_MARK + _first_line(reply.content)
 
     def _should_stop(self, chat_id: int) -> bool:
         """コアの終了が始まったか、人間がこのチャットを中止した。"""
@@ -154,15 +216,21 @@ class Agent:
         self._store.add_message(chat_id, "assistant", content, tool_calls=tool_calls)
         self.progress.reset_text(chat_id)
 
-    def _execute(self, chat_id: int, call: ToolCall, place: Workplace) -> ToolResult:
+    def _execute(
+        self, chat_id: int, call: ToolCall, place: Workplace, repeats: Repeats
+    ) -> tuple[ToolResult, int]:
+        """ツールを実行して記録する。結果と、同じ呼び出しが続いた回数を返す。"""
         self.progress.set_activity(chat_id, f"{_describe(call)} を実行中")
         try:
             result = place.tools.call(call.name, call.arguments)
         finally:
             self.progress.set_activity(chat_id, "")
         self._store.add_operation(chat_id, call.name, call.arguments, result.log, result.ok)
-        self._store.add_message(chat_id, "tool", result.output, tool_call_id=call.id)
-        return result
+        repeated = repeats.count(call.name, call.arguments, result.output)
+        # 繰り返しに気づかせる。モデルは、同じ結果をもう一度見ても、同じことを続けやすい。
+        output = result.output + (REPEAT_NOTICE if repeated > 1 else "")
+        self._store.add_message(chat_id, "tool", output, tool_call_id=call.id)
+        return result, repeated
 
     def _messages(self, chat_id: int, place: Workplace) -> list[dict]:
         """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。"""

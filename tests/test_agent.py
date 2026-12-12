@@ -31,6 +31,18 @@ class FakeLLM:
         return reply
 
 
+class WatchingLLM(FakeLLM):
+    """渡されたツールの名前も覚える。"""
+
+    def __init__(self, *replies):
+        super().__init__(*replies)
+        self.tool_names = []
+
+    def complete(self, messages, tools, on_text=None, should_stop=None):
+        self.tool_names.append([tool["function"]["name"] for tool in tools])
+        return super().complete(messages, tools, on_text, should_stop)
+
+
 def place(tools, folders=(), allowed_hosts=()):
     """どのプロジェクトのチャットにも、同じ作業場を渡す。"""
     usable = bool(folders or allowed_hosts)
@@ -111,15 +123,75 @@ def test_failed_tool_is_reported_to_model_and_recorded(store, memory):
     assert store.get_chat(chat_id)["state"] == DONE
 
 
-def test_stops_after_max_turns(store, memory):
-    llm = FakeLLM(update_memory("同じことの繰り返し"))
+def run_with(store, memory, llm, max_turns):
+    chat_id = store.create_chat("調べて")
+    store.add_message(chat_id, "user", "調べて")
+    Agent(store, llm, place(Tools(memory, Unavailable("実行先なし"))), max_turns=max_turns).run(chat_id)
+    return chat_id
 
-    chat_id = start(store, memory, llm, max_turns=20)
+
+def test_reaching_the_limit_asks_once_more_for_an_answer_without_tools(store, memory):
+    llm = WatchingLLM(update_memory("一"), update_memory("二"), update_memory("三"), Reply("ここまでのまとめ"))
+
+    chat_id = run_with(store, memory, llm, max_turns=3)
 
     chat = store.get_chat(chat_id)
-    assert chat["state"] == FAILED
-    assert "20" in chat["note"]
-    assert len(llm.requests) == 20
+    answer = store.messages(chat_id)[-1]["content"]
+    assert chat["state"] == DONE and chat["note"] == "（途中で打ち切り）ここまでのまとめ"
+    assert answer.startswith("ここまでのまとめ") and "上限の 3 周" in answer
+    assert len(llm.requests) == 4 and llm.tool_names[-1] == []  # 最後は、文を書くしかない
+    assert llm.requests[-1][-1]["role"] == "user" and "打ち切" in llm.requests[-1][-1]["content"]
+    # まとめを頼む文は、その呼び出しにだけ付ける。記録には残さない。
+    assert [m["content"] for m in store.messages(chat_id) if m["role"] == "user"] == ["調べて"]
+
+
+def test_limit_without_a_final_answer_is_a_failure(store, memory):
+    llm = FakeLLM(update_memory("一"), update_memory("二"), update_memory("三"), Reply(""))
+
+    chat_id = run_with(store, memory, llm, max_turns=3)
+
+    chat = store.get_chat(chat_id)
+    assert chat["state"] == FAILED and "3 周" in chat["note"]
+
+
+def test_the_same_call_three_times_in_a_row_ends_the_work_early(store, memory):
+    same = update_memory("同じことの繰り返し")
+    llm = WatchingLLM(same, same, same, Reply("分かったこと"))
+
+    chat_id = run_with(store, memory, llm, max_turns=20)
+
+    results = [m["content"] for m in store.messages(chat_id) if m["role"] == "tool"]
+    answer = store.messages(chat_id)[-1]["content"]
+    assert len(llm.requests) == 4 and llm.tool_names[-1] == []  # 20 周を待たない
+    assert "繰り返し" not in results[0] and "繰り返し" in results[1]  # 2 回目で、まず注意する
+    assert store.get_chat(chat_id)["state"] == DONE
+    assert answer.startswith("分かったこと") and "同じ操作" in answer
+
+
+def test_calls_that_differ_are_not_counted_as_a_repeat(store, memory):
+    llm = FakeLLM(update_memory("一"), update_memory("二"), update_memory("一"), update_memory("二"), Reply("答え"))
+
+    chat_id = run_with(store, memory, llm, max_turns=20)
+
+    messages = store.messages(chat_id)
+    assert store.get_chat(chat_id)["note"] == "答え"
+    assert all("繰り返し" not in m["content"] for m in messages if m["role"] == "tool")
+    assert messages[-1]["content"] == "答え"
+
+
+def test_the_model_is_told_when_few_turns_are_left(store, memory):
+    replies = [update_memory(str(n)) for n in range(4)]
+    llm = FakeLLM(*replies, Reply("答え"))
+
+    chat_id = run_with(store, memory, llm, max_turns=6)
+
+    # 知らせは、その呼び出しの末尾にだけ足す。先頭のシステムプロンプトを変えると、
+    # 推論サーバのキャッシュが効かなくなり、打ち切りの間際がいちばん遅くなる。
+    last = [request[-1] for request in llm.requests]
+    assert all("あと" not in request[0]["content"] for request in llm.requests)
+    assert ["あと" in message["content"] for message in last] == [False, False, False, True, True]
+    assert "あと 3 回" in last[3]["content"] and "あと 2 回" in last[4]["content"]
+    assert all("あと" not in m["content"] for m in store.messages(chat_id))  # 記録には残さない
 
 
 def test_system_prompt_comes_first_and_contains_memory(store, memory):
@@ -439,18 +511,6 @@ def test_unknown_tokens_leave_the_previous_value(store, memory):
     Agent(store, FakeLLM(Reply("二回目")), place(Tools(memory, Unavailable("実行先なし"))), max_turns=5).run(chat_id)
 
     assert store.get_chat(chat_id)["context_used"] == 120
-
-
-class WatchingLLM(FakeLLM):
-    """渡されたツールの名前も覚える。"""
-
-    def __init__(self, *replies):
-        super().__init__(*replies)
-        self.tool_names = []
-
-    def complete(self, messages, tools, on_text=None, should_stop=None):
-        self.tool_names.append([tool["function"]["name"] for tool in tools])
-        return super().complete(messages, tools, on_text, should_stop)
 
 
 def test_chat_without_a_memory_is_told_so_and_cannot_update_one(store):
