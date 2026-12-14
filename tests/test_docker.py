@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
+from poterie.memory import Memory
 from poterie.sandbox import Sandbox
+from poterie.search import WebSearch
+from poterie.searxng import Searxng
+from poterie.tools import Tools
 
 pytestmark = pytest.mark.docker
 
@@ -114,3 +118,51 @@ def test_direct_connection_is_still_impossible_with_a_proxy(box_with_proxy):
     result = executor.run(["python", "-c", direct], timeout=20)
 
     assert result.exit_code != 0
+
+
+@pytest.fixture
+def open_box(folder):
+    box = Sandbox([folder], secrets.token_urlsafe(16), (), folder / "squid.conf", open_web=True)
+    try:
+        yield box.start()
+    finally:
+        box.stop()
+
+
+# 繋がれば「ok」、中継に断られれば HTTP の番号を出す。
+STATUS = """
+import sys, urllib.request, urllib.error
+try:
+    urllib.request.urlopen(sys.argv[1], timeout=10)
+    print("ok")
+except urllib.error.HTTPError as error:
+    print(error.code)
+"""
+
+
+def test_open_web_reaches_any_host_but_not_the_host_machine(open_box):
+    outside = open_box.run(["python", "-c", STATUS, "https://www.python.org"], timeout=20)
+    # 80 番で試す。ほかの番号は、宛先を見る前に断られるので、確かめにならない。
+    inside = open_box.run(["python", "-c", STATUS, "http://host.docker.internal/"], timeout=20)
+
+    assert outside.stdout.strip() == "ok", outside.stderr
+    assert inside.stdout.strip() == "403", inside.stdout + inside.stderr
+
+
+def test_web_fetch_reads_a_page_as_text_through_the_proxy(open_box, folder):
+    tools = Tools(Memory(folder / "memory.md", 100), open_box, cwd=str(folder), web=True)
+
+    result = tools.call("web_fetch", {"url": "https://www.python.org"})
+
+    assert result.ok, result.output
+    assert result.output.startswith("# Welcome to Python.org") and "<div" not in result.output
+
+
+def test_search_server_starts_and_answers(folder):
+    search = WebSearch(Searxng(folder / "searxng.yml"))
+    try:
+        found = search.search("python asyncio")
+    finally:
+        search.stop()
+
+    assert found and found[0].url.startswith("http")

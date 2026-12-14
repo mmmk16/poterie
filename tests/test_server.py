@@ -274,7 +274,7 @@ def test_each_project_gets_its_own_named_container_and_proxy_file(tmp_path, monk
     made = []
 
     class Recording:
-        def __init__(self, folders, token, allowed_hosts, proxy_config, name):
+        def __init__(self, folders, token, allowed_hosts, proxy_config, open_web, name):
             made.append((name, tuple(folders), tuple(allowed_hosts), proxy_config.name))
 
     monkeypatch.setattr(server, "Sandbox", Recording)
@@ -400,3 +400,31 @@ def test_settings_api_reads_the_config_file_of_the_data_folder(config):
         assert client.get("/settings").json()["projects"][0]["allowed_hosts"] == ["pypi.org"]
     finally:
         core.stop()
+
+
+def test_stop_also_stops_the_search_server(tmp_path):
+    class FakeSearch:
+        stopped = False
+
+        def stop(self):
+            self.stopped = True
+
+    search = FakeSearch()
+    config = Config(data_dir=tmp_path / ".poterie", projects=(Project("open", "調べもの", open_web=True),))
+    core = server.start(config, make_box=lambda project: FakeSandbox([]), llm_server=FakeLLMServer([]), search=search)
+    tools = core.projects.workplace("open").tools
+
+    core.stop()
+
+    assert search.stopped
+    assert "web_search" in [d["function"]["name"] for d in tools.definitions()]
+
+
+def test_sandbox_of_an_open_project_is_made_open(tmp_path):
+    config = Config(data_dir=tmp_path / ".poterie")
+
+    box = server._sandbox(config, Project("open", "調べもの", open_web=True))
+
+    from poterie import egress
+
+    assert box._proxy_settings() == egress.open_config()

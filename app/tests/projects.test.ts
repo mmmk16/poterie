@@ -15,6 +15,7 @@ const project = (id: string, name: string, folders: string[] = [], hosts: string
   folders,
   allowed_hosts: hosts,
   secret: false,
+  open_web: false,
   note: "",
 });
 const chat = (id: number, project_id: string): Chat => ({
@@ -35,10 +36,14 @@ test("選んでいたプロジェクトがまだあれば、それを使う。�
   expect(currentProject([], "resume")).toBe("default"); // まだ一覧が届いていない
 });
 
-test("フォルダと宛先の両方があるプロジェクトは、危ない組み合わせ", () => {
-  expect(isRisky({ folders: ["/work"], allowed_hosts: ["pypi.org"] })).toBe(true);
-  expect(isRisky({ folders: ["/work"], allowed_hosts: [] })).toBe(false);
-  expect(isRisky({ folders: [], allowed_hosts: ["pypi.org"] })).toBe(false);
+test("フォルダがあって外へ出られるプロジェクトは、危ない組み合わせ", () => {
+  const risky = (folders: string[], allowed_hosts: string[], open_web = false) =>
+    isRisky({ folders, allowed_hosts, open_web });
+  expect(risky(["/work"], ["pypi.org"])).toBe(true);
+  expect(risky(["/work"], [], true)).toBe(true);
+  expect(risky(["/work"], [])).toBe(false);
+  expect(risky([], ["pypi.org"])).toBe(false);
+  expect(risky([], [], true)).toBe(false);
 });
 
 test("削除の確かめは、消えるものと、消えないものを伝える", () => {

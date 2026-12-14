@@ -1,6 +1,6 @@
 /** プロジェクトの選び方・並べ方と、削除するときの確かめを決める。 */
 
-import type { Chat, Project, Settings } from "./types";
+import type { Chat, Project, ProjectSettings, Settings } from "./types";
 
 const DEFAULT_PROJECT_ID = "default";
 
@@ -14,8 +14,10 @@ export function currentProject(projects: Project[], wanted: string | null): stri
  * フォルダと宛先の両方を許しているか。
  * 読んだページに指示が仕込まれていると、フォルダの中身を許可した宛先へ送らせることができる。
  */
-export function isRisky(project: { folders: string[]; allowed_hosts: string[] }): boolean {
-  return project.folders.length > 0 && project.allowed_hosts.length > 0;
+export function isRisky(
+  project: Pick<ProjectSettings, "folders" | "allowed_hosts" | "open_web">,
+): boolean {
+  return project.folders.length > 0 && (project.open_web || project.allowed_hosts.length > 0);
 }
 
 /**

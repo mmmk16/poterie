@@ -448,7 +448,9 @@ def test_project_is_added_to_the_config_file_and_to_the_running_core(store, tmp_
     written = client.get("/settings").json()["projects"]
     assert [project["name"] for project in written] == ["既定", "新しい仕事"]
     assert created.json() == written[1] and written[1]["id"]
-    assert written[1]["allowed_hosts"] == []  # 足した直後は、外へ出られない
+    # メイン画面から足したプロジェクトは、どこへでも出られ、検索を使える。
+    assert written[1]["allowed_hosts"] == [] and written[1]["open_web"] is True
+    assert projects.added.open_web is True
     assert projects.added.id == written[1]["id"]
     assert projects.added.folders == (tmp_path / "work",)
     assert projects.added.secret is False and written[1]["secret"] is False

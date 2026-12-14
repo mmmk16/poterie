@@ -1,5 +1,6 @@
 """エージェントループ。モデルに尋ね、ツールを実行し、答えが出るまで繰り返す。"""
 
+import datetime
 import json
 import threading
 from collections.abc import Callable, Sequence
@@ -14,6 +15,7 @@ from poterie.tools import ASK_USER, ToolResult
 
 SYSTEM_PROMPT = """\
 あなたは poterie。利用者の Mac の中で動くアシスタントです。日本語で簡潔に答えてください。
+今日は {today} です。
 
 {memory_guide}
 
@@ -54,6 +56,10 @@ NETWORK_CLOSED = "コンテナから外のネットワークには繋がりま�
 NETWORK_LIMITED = """\
 コンテナから外へは、次の宛先にだけ HTTP と HTTPS で繋がります：{hosts}
 それ以外への通信は失敗します。失敗したら、どの宛先が塞がれていたかを利用者に伝えてください。"""
+
+NETWORK_OPEN = """\
+コンテナから外へは、HTTP と HTTPS で、どこへでも繋がります。
+調べものには、web_search で検索し、web_fetch でページの本文を読んでください。"""
 
 SCRATCH_GUIDE = """\
 shell、read_file、write_file は、隔離されたコンテナの中で実行されます。
@@ -98,8 +104,13 @@ class Agent:
         workplaces: Callable[[str], Workplace],
         max_turns: int,
         progress: Progress | None = None,
+        today: Callable[[], datetime.date] = datetime.date.today,
     ):
-        """workplaces は、プロジェクトの id から、そのチャットが使えるもの（ツール・フォルダ・宛先）を返す。"""
+        """workplaces は、プロジェクトの id から、そのチャットが使えるもの（ツール・フォルダ・宛先）を返す。
+
+        today は今日の日付。モデルに伝える。時刻は伝えない（日が変わるまで、プロンプトの文面を同じに保つ）。
+        """
+        self._today = today
         self.progress = progress or Progress()  # 途中経過と、チャットごとの止める印
         self._workplaces = workplaces
         self._stopping = threading.Event()
@@ -241,7 +252,10 @@ class Agent:
             guide = MEMORY_GUIDE.format(limit=memory.limit)
             section = MEMORY_SECTION.format(memory=memory.read() or "（まだ何も書かれていない）")
         system = SYSTEM_PROMPT.format(
-            memory_guide=guide, memory=section, folders=_folders_guide(place)
+            today=self._today().isoformat(),
+            memory_guide=guide,
+            memory=section,
+            folders=_folders_guide(place),
         )
         history = [_to_wire(message) for message in self._store.messages(chat_id)]
         return [{"role": "system", "content": system}] + _fill_missing_results(history)
@@ -251,17 +265,19 @@ def _folders_guide(place: Workplace) -> str:
     if not place.usable:
         return NO_FOLDERS
     if not place.folders:
-        return SCRATCH_GUIDE.format(network=_network_guide(place.allowed_hosts))
+        return SCRATCH_GUIDE.format(network=_network_guide(place))
     return FOLDERS_GUIDE.format(
         folders="\n".join(f"- {folder}" for folder in place.folders),
-        network=_network_guide(place.allowed_hosts),
+        network=_network_guide(place),
     )
 
 
-def _network_guide(allowed_hosts: Sequence[str]) -> str:
-    if not allowed_hosts:
+def _network_guide(place: Workplace) -> str:
+    if place.open_web:
+        return NETWORK_OPEN
+    if not place.allowed_hosts:
         return NETWORK_CLOSED
-    return NETWORK_LIMITED.format(hosts="、".join(allowed_hosts))
+    return NETWORK_LIMITED.format(hosts="、".join(place.allowed_hosts))
 
 
 def _to_wire(message: dict) -> dict:

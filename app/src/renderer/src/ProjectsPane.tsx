@@ -20,7 +20,10 @@ export function ProjectsPane({ projects, onChange, running }: Props) {
   const [index, setIndex] = useState(0);
   const selected = projects[Math.min(index, projects.length - 1)];
   const blocked = useBlockedHosts(selected.id, running);
-  const notAllowedYet = blocked.filter((host) => !selected.allowed_hosts.includes(host));
+  // どこへでも出られるプロジェクトでは、塞がれるのはホストの中の番地だけ。許可を勧めない。
+  const notAllowedYet = selected.open_web
+    ? []
+    : blocked.filter((host) => !selected.allowed_hosts.includes(host));
 
   function update(change: Partial<ProjectSettings>) {
     onChange(projects.map((project) => (project === selected ? { ...project, ...change } : project)));
@@ -30,7 +33,7 @@ export function ProjectsPane({ projects, onChange, running }: Props) {
     // id は、適用のときにコアが振る。
     onChange([
       ...projects,
-      { id: "", name: "新規プロジェクト", folders: [], allowed_hosts: [], secret: false },
+      { id: "", name: "新規プロジェクト", folders: [], allowed_hosts: [], secret: false, open_web: true },
     ]);
     setIndex(projects.length);
   }
@@ -119,23 +122,51 @@ export function ProjectsPane({ projects, onChange, running }: Props) {
           このプロジェクトのチャットでは、ここにあるフォルダだけを、ツールが読み書きできます。
         </p>
 
-        <h2>出てよい宛先</h2>
-        <ListEditor
-          key={`hosts-${projects.indexOf(selected)}`}
-          items={selected.allowed_hosts}
-          onChange={(allowed_hosts) => update({ allowed_hosts })}
-          empty="宛先がありません"
-          addTip="宛先を追加"
-          removeTip="選択した宛先を削除"
-          placeholder="pypi.org"
-        />
-        <p className="secondary">
-          ここにある宛先にだけ、HTTP と HTTPS で接続できます。「.github.com」のように先頭に「.」を付けると、サブドメインも含みます。
-        </p>
+        <h2>外への通信</h2>
+        <div className="choices" role="radiogroup" aria-label="外への通信">
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="open-web"
+              checked={selected.open_web}
+              onChange={() => update({ open_web: true })}
+            />
+            すべての宛先（Web 検索を使える）
+          </label>
+          <label className="checkbox">
+            <input
+              type="radio"
+              name="open-web"
+              checked={!selected.open_web}
+              onChange={() => update({ open_web: false })}
+            />
+            許可した宛先だけ
+          </label>
+        </div>
+        {selected.open_web ? (
+          <p className="secondary">
+            どの宛先にも、HTTP と HTTPS で接続できます。モデルは、Web を検索して、見つけたページを読めます。
+          </p>
+        ) : (
+          <>
+            <ListEditor
+              key={`hosts-${projects.indexOf(selected)}`}
+              items={selected.allowed_hosts}
+              onChange={(allowed_hosts) => update({ allowed_hosts })}
+              empty="宛先がありません"
+              addTip="宛先を追加"
+              removeTip="選択した宛先を削除"
+              placeholder="pypi.org"
+            />
+            <p className="secondary">
+              ここにある宛先にだけ、HTTP と HTTPS で接続できます。空なら、外へは出られません。「.github.com」のように先頭に「.」を付けると、サブドメインも含みます。Web 検索は使えません。
+            </p>
+          </>
+        )}
 
         {isRisky(selected) && (
           <p className="caution">
-            フォルダと宛先の両方を許しています。モデルが読んだページに指示が仕込まれていると、フォルダの中身がこれらの宛先へ送られることがあります。大事なファイルを扱うプロジェクトでは、宛先を空にしてください。
+            フォルダに触れられて、外へも出られます。モデルが読んだページに指示が仕込まれていると、フォルダの中身が外へ送られることがあります。大事なファイルを扱うプロジェクトでは、「許可した宛先だけ」にして、宛先を空にしてください。
           </p>
         )}
 

@@ -22,6 +22,8 @@ from poterie.llm import LLM
 from poterie.llm_server import LLMServer
 from poterie.projects import Box, Projects
 from poterie.sandbox import Sandbox
+from poterie.search import WebSearch
+from poterie.searxng import Searxng
 from poterie.records import SECRET_FIRST_ID, Records
 from poterie.store import Store
 
@@ -40,6 +42,7 @@ class Core:
     _store: Records
     _connection_path: Path
     _llm_server: LLMServer
+    _search: WebSearch
 
     def llm_note(self) -> str:
         """推論サーバが使えない理由。使えるなら空。"""
@@ -52,6 +55,7 @@ class Core:
         self._store.interrupt_working()
         self._connection_path.unlink(missing_ok=True)
         self.projects.stop()
+        self._search.stop()
         self._llm_server.stop()
 
 
@@ -60,6 +64,7 @@ def start(
     make_box: Callable[[Project], Box] | None = None,
     llm_server: LLMServer | None = None,
     should_stop: Callable[[], bool] = lambda: False,
+    search: WebSearch | None = None,
 ) -> Core:
     """コアを組み立てる。前回「作業中」のまま残ったチャットは「中断」に直す。
 
@@ -70,7 +75,9 @@ def start(
     # シークレットのチャットはメモリにだけ置く。コアを止めると消える。
     store = Records(Store(config.db_path), Store.in_memory(first_id=SECRET_FIRST_ID))
     store.interrupt_working()
-    projects = Projects(config, make_box or (lambda project: _sandbox(config, project)))
+    # 検索サーバも、最初に検索するときに立てる。
+    search = search or WebSearch(Searxng(config.search_config_path))
+    projects = Projects(config, make_box or (lambda project: _sandbox(config, project)), search)
     llm_server = llm_server or LLMServer(config.llm, config.llm_url, config.llm_log_path)
     llm_server.launch()
     llm_server.wait_until_ready(should_stop)
@@ -101,6 +108,7 @@ def start(
         _store=store,
         _connection_path=config.connection_path,
         _llm_server=llm_server,
+        _search=search,
     )
 
 
@@ -111,6 +119,7 @@ def _sandbox(config: Config, project: Project) -> Sandbox:
         secrets.token_urlsafe(32),
         project.allowed_hosts,
         config.proxy_config_path(project.id),
+        open_web=project.open_web,
         name=f"poterie-{project.id}",
     )
 

@@ -1,10 +1,13 @@
 """モデルに渡すツールの定義と、呼び出しの実行。"""
 
 import difflib
+import re
 from dataclasses import dataclass
+from typing import Protocol
 
 from poterie.executor import Executor, ExecutorUnavailable, ExecResult
 from poterie.memory import Memory, MemoryTooLarge
+from poterie.search import SearchError, SearchResult
 
 # パスは引数（$1）として渡す。モデルが渡した文字列から、シェルの文を組み立てない。
 WRITE_SCRIPT = 'mkdir -p -- "$(dirname -- "$1")" && cat > "$1"'
@@ -19,8 +22,20 @@ class ToolResult:
     log: str
 
 
+class Search(Protocol):
+    """Web 検索。WebSearch が満たす。"""
+
+    def search(self, query: str) -> list[SearchResult]: ...
+
+
 ASK_USER = "ask_user"
 MEMORY_UPDATE = "memory_update"
+WEB_SEARCH = "web_search"
+WEB_FETCH = "web_fetch"
+# コンテナの中で、ページを取って本文だけを出すコマンド。URL は引数として渡す。
+# -I：作業フォルダにある同名のファイル（re.py など）を、読み込ませない。
+FETCH_COMMAND = ["python", "-I", "-m", "poterie.webpage"]
+OLD_IMAGE = "ツール用コンテナのイメージが古く、web_fetch が入っていない。`poterie toolbox build` で作り直すこと。"
 ASKED = "質問を利用者に伝えた。答えは利用者の次の発言で届く。それまで作業を進めないこと。"
 
 
@@ -50,6 +65,7 @@ class Tools:
     """エージェントが使えるツールの一覧。コマンドとファイル操作は executor の中で行う。
 
     memory は、このツールが書く覚え書き。None なら（シークレットなプロジェクト）、memory_update はない。
+    search は Web 検索。None なら web_search はない。web が偽なら（外へ出られない）、web_fetch はない。
     """
 
     def __init__(
@@ -59,23 +75,31 @@ class Tools:
         cwd: str | None = None,
         timeout: float = 60,
         output_limit: int = 20000,
+        search: Search | None = None,
+        web: bool = False,
+        page_limit: int = 6000,
     ):
         self.memory = memory
         self._executor = executor
         self._cwd = cwd
         self._timeout = timeout
         self._output_limit = output_limit
+        self._search = search
+        self._web = web
+        self._page_limit = page_limit
         self._handlers = {
             MEMORY_UPDATE: (self._memory_update, ["text"]),
             "shell": (self._shell, ["command"]),
             "read_file": (self._read_file, ["path"]),
             "write_file": (self._write_file, ["path", "content"]),
             ASK_USER: (self._ask_user, ["question"]),
+            WEB_SEARCH: (self._web_search, ["query"]),
+            WEB_FETCH: (self._web_fetch, ["url"]),
         }
 
     def definitions(self) -> list[dict]:
-        """OpenAI 互換の形式でツール定義を返す。覚え書きがなければ、memory_update を除く。"""
-        return ([] if self.memory is None else [self._memory_definition()]) + [
+        """OpenAI 互換の形式でツール定義を返す。このプロジェクトで使えないものは除く。"""
+        return ([] if self.memory is None else [self._memory_definition()]) + self._web_definitions() + [
             _definition(
                 "shell",
                 "隔離されたコンテナの中で、シェルのコマンドを 1 つ実行する。"
@@ -104,13 +128,30 @@ class Tools:
             {"text": "memory.md の新しい全文"},
         )
 
+    def _web_definitions(self) -> list[dict]:
+        search = _definition(
+            WEB_SEARCH,
+            "Web を検索する。上位の結果の、題名・URL・抜粋を返す。"
+            "本文を読むには、結果の URL を web_fetch に渡す。",
+            {"query": "検索語"},
+        )
+        fetch = _definition(
+            WEB_FETCH,
+            "Web ページを取り、本文の文章を返す（HTML ではない）。"
+            f"長いページは、先頭の {self._page_limit} 文字まで。",
+            {"url": "読むページの URL（http か https）"},
+        )
+        return ([search] if self._search else []) + ([fetch] if self._web else [])
+
     def call(self, name: str, arguments: dict) -> ToolResult:
         """ツールを実行する。失敗は例外にせず、結果としてモデルに返す。
 
-        覚え書きがなければ、渡していない memory_update をモデルが呼んでも、断る。
+        渡していないツールをモデルが呼んでも、断る。
         """
         if self.memory is None and name == MEMORY_UPDATE:
             return _failure("このチャットには覚え書きがないので、memory_update は使えない。")
+        if (name == WEB_SEARCH and not self._search) or (name == WEB_FETCH and not self._web):
+            return _failure(f"このプロジェクトでは、{name} は使えない。")
         if name not in self._handlers:
             return _failure(f"{name} というツールはない。")
         handler, required = self._handlers[name]
@@ -144,6 +185,37 @@ class Tools:
         if not question.strip():
             return _failure("質問の文が空。")
         return ToolResult(ok=True, output=ASKED, log=question)
+
+    def _web_search(self, query: str) -> ToolResult:
+        if not query.strip():
+            return _failure("検索語が空。")
+        try:
+            found = self._search.search(query)
+        except SearchError as error:
+            return _failure(str(error))
+        lines = [
+            line
+            for number, item in enumerate(found, start=1)
+            for line in (f"{number}. {item.title}", f"   {item.url}", f"   {item.content}")
+            if line.strip()
+        ]
+        output = "\n".join(lines) or "結果は見つからなかった。検索語を変えて試すこと。"
+        return ToolResult(ok=True, output=output, log=f"検索：{query}\n{output}")
+
+    def _web_fetch(self, url: str) -> ToolResult:
+        if not re.match(r"https?://", url):
+            return _failure(f"http か https の URL を渡すこと：{url}")
+        result = self._run(FETCH_COMMAND + [url])
+        if "No module named poterie.webpage" in result.stderr:
+            return _failure(OLD_IMAGE)
+        if not _succeeded(result):
+            return _failure(self._describe(result))
+        text = result.stdout
+        output = text
+        if len(text) > self._page_limit:
+            rest = len(text) - self._page_limit
+            output = f"{text[: self._page_limit]}\n…（残りの {rest} 文字を省いた）…"
+        return ToolResult(ok=True, output=output, log=f"{url} を読んだ（{len(text)} 文字）。")
 
     def _shell(self, command: str) -> ToolResult:
         result = self._run(["sh", "-c", command])

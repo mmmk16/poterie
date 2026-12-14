@@ -180,3 +180,13 @@ def test_project_can_be_secret(tmp_path):
     )
 
     assert [project.secret for project in cfg.projects] == [False, True]
+
+
+def test_project_can_open_the_whole_web(tmp_path):
+    cfg = write_config(
+        tmp_path,
+        '[[projects]]\nid = "default"\nname = "既定"\n'
+        '[[projects]]\nid = "research"\nname = "調べもの"\nopen_web = true\n',
+    )
+
+    assert [project.open_web for project in cfg.projects] == [False, True]

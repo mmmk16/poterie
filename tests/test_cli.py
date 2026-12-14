@@ -53,7 +53,7 @@ def core(config):
             ("GET", "/toolbox/blocked"): {"hosts": ["example.com", "www.python.org"]},
             ("GET", "/projects"): [
                 {"id": "default", "name": "既定", "folders": ["/work/a"], "allowed_hosts": ["pypi.org"], "note": ""},
-                {"id": "research", "name": "調べもの", "folders": [], "allowed_hosts": [], "secret": True, "note": "フォルダが設定されていない。"},
+                {"id": "research", "name": "調べもの", "folders": [], "allowed_hosts": [], "secret": True, "open_web": True, "note": "フォルダが設定されていない。"},
             ],
         }
         body = routes.get((request.method, request.url.path))
@@ -153,6 +153,7 @@ def test_project_list_shows_permissions_and_problems(config, core, capsys):
     assert code == 0
     assert "default" in lines[0] and "既定" in lines[0] and "/work/a" in out and "pypi.org" in out
     assert "フォルダが設定されていない" in out
+    assert "宛先：すべて" in out and out.count("宛先：すべて") == 1
     assert "research（調べもの）（シークレット）" in out and "default（既定）（シークレット）" not in out
 
 

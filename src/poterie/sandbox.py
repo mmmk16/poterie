@@ -2,10 +2,10 @@
 
                           ┌─ 入口の中継（Caddy）◄── 127.0.0.1:<port> ◄── コア
     ツール用コンテナ ◄──────┤
-    （内部ネットワークのみ）   └─ 出口の中継（Squid）──► 許可した宛先だけ
+    （内部ネットワークのみ）   └─ 出口の中継（Squid）──► 許可した宛先だけ（open_web なら、どこでも）
 
 ツール用コンテナは内部ネットワークにしか繋がないので、自分では外へ出られない。
-許可リストが空なら、出口の中継は立てない。
+許可リストが空で、open_web でもなければ、出口の中継は立てない。
 """
 
 import os
@@ -88,6 +88,7 @@ class Sandbox:
         token: str,
         allowed_hosts: Sequence[str] = (),
         proxy_config: Path | None = None,
+        open_web: bool = False,
         name: str = "poterie",
         runner: Runner = run_docker,
         connect: Callable[[str, str], Executor] = _connect,
@@ -96,6 +97,7 @@ class Sandbox:
         self._token = token
         self._allowed_hosts = allowed_hosts
         self._proxy_config = proxy_config
+        self._open_web = open_web
         self._tool = f"{name}-toolbox"
         self._relay = f"{name}-relay"
         self._proxy = f"{name}-proxy"
@@ -106,7 +108,7 @@ class Sandbox:
 
     def start(self) -> Executor:
         """コンテナを立て、そこへ繋がる実行先を返す。前回の残りは先に消す。"""
-        proxy_settings = egress.squid_config(self._allowed_hosts) if self._allowed_hosts else None
+        proxy_settings = self._proxy_settings()
         try:
             self._run(["image", "inspect", IMAGE])
         except DockerError as error:
@@ -138,9 +140,15 @@ class Sandbox:
 
     def blocked(self) -> list[str]:
         """出口の中継が拒んだ宛先を返す。コンテナを立ててからの分。"""
-        if not self._allowed_hosts:
+        if self._proxy_settings() is None:
             return []
         return egress.blocked_hosts(self._run(["logs", self._proxy], merge=True))
+
+    def _proxy_settings(self) -> str | None:
+        """出口の中継の設定文。外へ出さないなら None。"""
+        if self._open_web:
+            return egress.open_config()
+        return egress.squid_config(self._allowed_hosts) if self._allowed_hosts else None
 
     def _published_address(self) -> str:
         lines = self._run(["port", self._relay, f"{toolbox.PORT}/tcp"]).split()

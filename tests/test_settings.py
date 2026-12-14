@@ -6,13 +6,14 @@ from poterie import settings
 from poterie.settings import InvalidSettings
 
 
-def project(project_id, name, folders=(), allowed_hosts=(), secret=False):
+def project(project_id, name, folders=(), allowed_hosts=(), secret=False, open_web=False):
     return {
         "id": project_id,
         "name": name,
         "folders": list(folders),
         "allowed_hosts": list(allowed_hosts),
         "secret": secret,
+        "open_web": open_web,
     }
 
 
@@ -42,7 +43,7 @@ def valid(tmp_path, **changes):
 def test_missing_file_reads_as_defaults(path):
     assert settings.read(path) == {
         "projects": [
-            {"id": "default", "name": "既定", "folders": [], "allowed_hosts": [], "secret": False}
+            project("default", "既定"),
         ],
         "llm": {
             "model": "",
@@ -62,15 +63,7 @@ def test_file_values_are_read(path):
     values = settings.read(path)
 
     # [[projects]] がなければ、以前の書き方を「既定」として読む。
-    assert values["projects"] == [
-        {
-            "id": "default",
-            "name": "既定",
-            "folders": ["/work"],
-            "allowed_hosts": ["pypi.org"],
-            "secret": False,
-        }
-    ]
+    assert values["projects"] == [project("default", "既定", ["/work"], ["pypi.org"])]
     assert values["llm"]["context"] == 8192
     assert values["llm"]["temperature"] == 0.7
 
@@ -122,8 +115,9 @@ def test_original_file_is_backed_up_only_the_first_time(tmp_path, path):
         ({"projects": "default"}, "projects"),
         ({"projects": [project("Bad Id", "x")]}, "id"),
         ({"projects": [project("a", " ")]}, "名前"),
-        ({"projects": [{"id": "a", "name": "x", "secret": False}]}, "folders"),
+        ({"projects": [{"id": "a", "name": "x", "secret": False, "open_web": False}]}, "folders"),
         ({"projects": [project("a", "x", secret="yes")]}, "secret"),
+        ({"projects": [project("a", "x", open_web="yes")]}, "open_web"),
         ({"projects": [project("a", "x"), project("a", "y")]}, "重なって"),
         ({"llm_model": "/no/such/model.gguf"}, "model.gguf"),
         ({"llm_context": 512}, "context"),
@@ -283,3 +277,11 @@ def test_writing_settings_neither_removes_projects_nor_brings_removed_ones_back(
             settings.write(path, valid(tmp_path, projects=changed))
 
     assert settings.read(path)["projects"] == written
+
+
+def test_open_web_is_written_and_can_be_changed_later(tmp_path, path):
+    settings.write(path, valid(tmp_path, projects=[project("default", "既定", open_web=True)]))
+    assert settings.read(path)["projects"][0]["open_web"] is True
+
+    settings.write(path, valid(tmp_path, projects=[project("default", "既定", open_web=False)]))
+    assert settings.read(path)["projects"][0]["open_web"] is False

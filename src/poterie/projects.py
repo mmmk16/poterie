@@ -12,7 +12,7 @@ from typing import Protocol
 from poterie.config import Config, Project
 from poterie.executor import ExecResult, Executor, ExecutorUnavailable, Unavailable
 from poterie.memory import Memory
-from poterie.tools import Tools
+from poterie.tools import Search, Tools
 
 STOPPED = "コアが終了するところなので、実行できない。"
 
@@ -33,6 +33,7 @@ class Workplace:
     folders: Sequence[str]  # モデルに案内するフォルダ。ツールが使えなければ空
     allowed_hosts: Sequence[str]
     usable: bool  # コンテナのツールを頼めるか。フォルダがなくても、宛先があれば頼める
+    open_web: bool = False  # どの宛先にも出られるか
 
 
 class _OnDemand:
@@ -94,9 +95,13 @@ class _Room:
 class Projects:
     """設定にあるプロジェクトと、その作業場。"""
 
-    def __init__(self, config: Config, make_box: Callable[[Project], Box]):
+    def __init__(
+        self, config: Config, make_box: Callable[[Project], Box], search: Search | None = None
+    ):
+        """search は Web 検索。open_web のプロジェクトにだけ渡す。"""
         self._config = config
         self._make_box = make_box
+        self._search = search
         self._rooms = {project.id: self._room(project) for project in config.projects}
 
     def add(self, project: Project) -> None:
@@ -151,6 +156,7 @@ class Projects:
                 "folders": [str(folder) for folder in room.project.folders],
                 "allowed_hosts": list(room.project.allowed_hosts),
                 "secret": room.project.secret,
+                "open_web": room.project.open_web,
                 "note": room.note(),
             }
             for room in list(self._rooms.values())  # 回している間に足されても落ちないよう、写しを回す
@@ -168,8 +174,16 @@ class Projects:
         executor = Unavailable(problem) if box is None else _OnDemand(box)
         folders = [] if problem else [str(folder) for folder in project.folders]
         # フォルダがなければ、コンテナの中の作業用の場所（コンテナの既定の場所）で実行する。
-        tools = self._tools(self._memory(project), executor, cwd=folders[0] if folders else None)
-        place = Workplace(tools, folders, project.allowed_hosts, usable=not problem)
+        tools = self._tools(
+            self._memory(project),
+            executor,
+            cwd=folders[0] if folders else None,
+            search=self._search if project.open_web and not problem else None,
+            web=not problem and (project.open_web or bool(project.allowed_hosts)),
+        )
+        place = Workplace(
+            tools, folders, project.allowed_hosts, usable=not problem, open_web=project.open_web
+        )
         return _Room(project, box, executor, place)
 
     def _memory(self, project: Project) -> Memory | None:
@@ -178,22 +192,31 @@ class Projects:
             return None
         return Memory(self._config.memory_path(project.id), self._config.memory_limit)
 
-    def _tools(self, memory: Memory | None, executor: Executor, cwd: str | None) -> Tools:
+    def _tools(
+        self,
+        memory: Memory | None,
+        executor: Executor,
+        cwd: str | None,
+        search: Search | None = None,
+        web: bool = False,
+    ) -> Tools:
         return Tools(
             memory,
             executor,
             cwd=cwd,
             timeout=self._config.exec_timeout,
             output_limit=self._config.output_limit,
+            search=search,
+            web=web,
         )
 
 
 def _problem(project: Project) -> str:
     """コンテナを立てられない設定なら、その理由。立てられるなら空。
 
-    フォルダがなくても、宛先があれば立てる（調べものだけのプロジェクト）。
+    フォルダがなくても、外へ出られれば立てる（調べものだけのプロジェクト）。
     """
-    if not project.folders and not project.allowed_hosts:
+    if not project.folders and not project.allowed_hosts and not project.open_web:
         return "フォルダも宛先も設定されていない。設定で、このプロジェクトに許すものを足すこと。"
     for folder in project.folders:
         if not folder.is_absolute() or ":" in str(folder):

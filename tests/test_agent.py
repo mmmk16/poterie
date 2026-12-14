@@ -572,3 +572,19 @@ def test_memory_of_another_project_never_enters_the_prompt(store, tmp_path):
 
     assert memories["resume"].read() == "住所は東京" and memories["research"].read() == ""
     assert "住所は東京" not in llm.requests[-1][0]["content"]
+
+
+def test_system_prompt_tells_today_and_that_the_web_is_open(store, memory):
+    import datetime
+
+    llm = FakeLLM(Reply("はい"))
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    tools = Tools(memory, Unavailable("実行先なし"))
+    workplaces = lambda project_id: Workplace(tools, (), (), usable=True, open_web=True)
+
+    Agent(store, llm, workplaces, max_turns=5, today=lambda: datetime.date(2026, 12, 14)).run(chat_id)
+
+    system = llm.requests[0][0]["content"]
+    assert "今日は 2026-12-14" in system
+    assert "web_search" in system and "どこへでも" in system

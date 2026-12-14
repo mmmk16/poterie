@@ -7,6 +7,18 @@ from urllib.parse import urlsplit
 PROXY_PORT = 3128
 CONFIG_PATH_IN_CONTAINER = "/etc/squid/squid.conf"
 
+# ホスト自身と、LAN の中の番地。Docker Desktop の host.docker.internal も、この中に解決される。
+INSIDE_NETWORKS = (
+    "127.0.0.0/8",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "::1",
+    "fc00::/7",
+    "fe80::/10",
+)
+
 # 英数字とハイフンのラベルを「.」で繋いだもの。先頭の「.」はサブドメイン込みの印。
 # 設定文にそのまま埋め込むので、空白や改行を含むものは通さない。
 _LABEL = r"[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?"
@@ -41,6 +53,26 @@ def squid_config(hosts: Sequence[str]) -> str:
             "http_access deny CONNECT !SSL_ports",
             "http_access allow allowed",
             "http_access deny all",
+        ]
+    )
+
+
+def open_config() -> str:
+    """どの宛先も 80 番と 443 番で通す設定文を作る。ホストと LAN の中だけは拒む。
+
+    コンテナから、ホストの中のサービス（推論サーバ、コア、検索サーバ）に届かせないため。
+    """
+    return "\n".join(
+        [
+            f"http_port {PROXY_PORT}",
+            f"acl inside dst {' '.join(INSIDE_NETWORKS)}",
+            "acl SSL_ports port 443",
+            "acl Safe_ports port 80 443",
+            "acl CONNECT method CONNECT",
+            "http_access deny !Safe_ports",
+            "http_access deny CONNECT !SSL_ports",
+            "http_access deny inside",
+            "http_access allow all",
         ]
     )
 

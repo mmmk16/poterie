@@ -178,7 +178,8 @@ def _project_list(args, config, transport) -> int:
         mark = "（シークレット）" if project.get("secret") else ""
         print(f"{project['id']}（{project['name']}）{mark}")
         print(f"  フォルダ：{'、'.join(project['folders']) or 'なし'}")
-        print(f"  宛先：{'、'.join(project['allowed_hosts']) or 'なし'}")
+        hosts = "すべて" if project.get("open_web") else "、".join(project["allowed_hosts"]) or "なし"
+        print(f"  宛先：{hosts}")
         if project["note"]:
             print(f"  ツールは使えません。{project['note']}")
     return 0

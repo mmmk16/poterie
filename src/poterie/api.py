@@ -199,6 +199,7 @@ def create_app(
                 "folders": body.folders,
                 "allowed_hosts": [],
                 "secret": body.secret,
+                "open_web": True,  # 作ってすぐ、調べものができるようにする。絞るのは設定画面で
             }
             values["projects"].append(new)
             try:
@@ -207,7 +208,11 @@ def create_app(
                 raise HTTPException(status_code=422, detail=str(error)) from None
             created = settings.read(settings_path)["projects"][-1]  # id はここで振られている
             folders = tuple(Path(folder).expanduser() for folder in created["folders"])
-            projects.add(Project(created["id"], created["name"], folders, secret=created["secret"]))
+            projects.add(
+                Project(
+                    created["id"], created["name"], folders, secret=created["secret"], open_web=True
+                )
+            )
             return created
 
         @app.delete("/projects/{project_id}")

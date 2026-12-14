@@ -122,10 +122,17 @@ textarea:focus {
 ::placeholder {
   color: var(--tertiary);
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   accent-color: var(--accent);
   margin: 0 6px 0 0;
   vertical-align: -2px;
+}
+
+/* どちらか 1 つを選ぶ並び。1 行に 1 つ。 */
+.choices label {
+  display: block;
+  margin: 3px 0;
 }
 
 /* ---- メインウィンドウ ---- */

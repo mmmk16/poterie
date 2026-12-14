@@ -61,3 +61,21 @@ def test_blocked_hosts_are_extracted_once_each_in_order():
 
 def test_no_blocked_hosts():
     assert egress.blocked_hosts("") == []
+
+
+def test_open_config_allows_every_host_on_web_ports_only():
+    lines = egress.open_config().splitlines()
+
+    assert lines[-1] == "http_access allow all"
+    assert "acl Safe_ports port 80 443" in lines
+    assert lines.index("http_access deny !Safe_ports") < lines.index("http_access allow all")
+
+
+def test_open_config_refuses_the_host_and_the_local_network_first():
+    """コンテナから、ホストの中のサービス（推論サーバやコア）に届かせない。"""
+    lines = egress.open_config().splitlines()
+
+    inside = next(line for line in lines if line.startswith("acl inside dst "))
+    for network in ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"):
+        assert network in inside.split()
+    assert lines.index("http_access deny inside") < lines.index("http_access allow all")

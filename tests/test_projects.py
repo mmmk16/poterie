@@ -195,6 +195,7 @@ def test_list_describes_every_project(world):
         "folders": [str(tmp_path / "resume")],
         "allowed_hosts": [],
         "secret": False,
+        "open_web": False,
         "note": "",
     }
     assert listed[2]["note"] == ""
@@ -274,3 +275,35 @@ def test_removed_project_stops_its_container_and_leaves_no_files(world):
     assert boxes["resume"].calls[-1] == "stop"
     assert not projects.exists("resume") and not folder.exists()
     assert [project["id"] for project in projects.list()] == ["default", "research"]
+
+
+def test_open_web_project_gets_search_and_can_run_tools_without_folders_or_hosts(tmp_path):
+    search = object()
+    config = Config(
+        data_dir=tmp_path / ".poterie",
+        projects=(
+            Project("open", "調べもの", open_web=True),
+            Project("closed", "絞る", (), ("pypi.org",)),
+        ),
+    )
+    projects = Projects(config, FakeSandbox, search=search)
+
+    def names(project_id):
+        tools = projects.workplace(project_id).tools
+        return [definition["function"]["name"] for definition in tools.definitions()]
+
+    assert projects.workplace("open").usable and projects.workplace("open").open_web
+    assert "web_search" in names("open") and "web_fetch" in names("open")
+    assert "web_search" not in names("closed") and "web_fetch" in names("closed")
+    assert not projects.workplace("closed").open_web
+    assert [project["open_web"] for project in projects.list()] == [True, False]
+
+
+def test_project_without_any_way_out_has_no_web_tools(tmp_path):
+    (tmp_path / "a").mkdir()
+    config = Config(data_dir=tmp_path / ".poterie", projects=(Project("default", "既定", (tmp_path / "a",)),))
+    projects = Projects(config, FakeSandbox, search=object())
+
+    tools = projects.workplace("default").tools
+
+    assert not {"web_search", "web_fetch"} & {d["function"]["name"] for d in tools.definitions()}

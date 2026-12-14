@@ -221,3 +221,108 @@ def test_memory_update_is_neither_offered_nor_run_without_a_memory():
 
     assert "memory_update" not in names and "shell" in names
     assert not result.ok and "覚え書きがない" in result.output
+
+
+class FakeSearch:
+    def __init__(self, found=(), error=None):
+        self.queries = []
+        self._found = list(found)
+        self._error = error
+
+    def search(self, query):
+        self.queries.append(query)
+        if self._error:
+            raise self._error
+        return self._found
+
+
+def names(tools):
+    return [definition["function"]["name"] for definition in tools.definitions()]
+
+
+def test_web_tools_are_offered_only_when_the_project_has_them(memory):
+    executor = FakeExecutor()
+
+    assert "web_search" not in names(Tools(memory, executor)) and "web_fetch" not in names(Tools(memory, executor))
+    assert "web_fetch" in names(Tools(memory, executor, web=True))
+    assert "web_search" not in names(Tools(memory, executor, web=True))
+    assert "web_search" in names(Tools(memory, executor, search=FakeSearch(), web=True))
+
+
+def test_web_search_returns_titles_urls_and_excerpts(memory):
+    from poterie.search import SearchResult
+
+    search = FakeSearch([SearchResult("題名A", "https://a.example/1", "抜粋A"), SearchResult("題名B", "https://b.example/2", "")])
+    tools = Tools(memory, FakeExecutor(), search=search)
+
+    result = tools.call("web_search", {"query": "東京 天気"})
+
+    assert search.queries == ["東京 天気"]
+    assert result.ok
+    assert result.output == "1. 題名A\n   https://a.example/1\n   抜粋A\n2. 題名B\n   https://b.example/2"
+    assert result.log.startswith("検索：東京 天気\n")
+
+
+def test_web_search_reports_no_results_and_failures(memory):
+    from poterie.search import SearchError
+
+    empty = Tools(memory, FakeExecutor(), search=FakeSearch()).call("web_search", {"query": "x"})
+    failed = Tools(memory, FakeExecutor(), search=FakeSearch(error=SearchError("検索サーバを起動できなかった。"))).call("web_search", {"query": "x"})
+    blank = Tools(memory, FakeExecutor(), search=FakeSearch()).call("web_search", {"query": "  "})
+
+    assert empty.ok and "見つからなかった" in empty.output
+    assert not failed.ok and "検索サーバを起動できなかった" in failed.output
+    assert not blank.ok
+
+
+def test_web_tools_that_were_not_offered_are_refused(memory):
+    tools = Tools(memory, FakeExecutor())
+
+    for name, arguments in (("web_search", {"query": "x"}), ("web_fetch", {"url": "https://example.com"})):
+        result = tools.call(name, arguments)
+        assert not result.ok and "使えない" in result.output
+
+
+def test_web_fetch_runs_the_reader_in_the_container_with_the_url_as_an_argument(tmp_path):
+    executor = FakeExecutor(stdout="# 題名\n\n本文")
+    tools = Tools(Memory(tmp_path / "m.md", limit=20), executor, cwd="/work/a", timeout=30, web=True)
+
+    result = tools.call("web_fetch", {"url": "https://example.com/a?b=c"})
+
+    # -I：作業フォルダにある同名のファイル（re.py など）を、読み込ませない。
+    assert executor.calls[0]["argv"] == ["python", "-I", "-m", "poterie.webpage", "https://example.com/a?b=c"]
+    assert result.ok and result.output == "# 題名\n\n本文"
+    assert result.log == "https://example.com/a?b=c を読んだ（8 文字）。"
+
+
+def test_web_fetch_cuts_long_pages_and_says_so(memory):
+    tools = Tools(memory, FakeExecutor(stdout="あ" * 100), web=True, page_limit=40)
+
+    result = tools.call("web_fetch", {"url": "https://example.com"})
+
+    assert result.output.startswith("あ" * 40 + "\n")
+    assert "60 文字" in result.output and "あ" * 41 not in result.output
+
+
+def test_web_fetch_failure_is_returned_with_the_reason(memory):
+    tools = Tools(memory, FakeExecutor(stderr="ページを取れなかった：Tunnel connection failed: 403 Forbidden", exit_code=1), web=True)
+
+    result = tools.call("web_fetch", {"url": "https://blocked.example"})
+
+    assert not result.ok and "403" in result.output
+
+
+def test_web_fetch_with_an_old_image_tells_how_to_rebuild(memory):
+    tools = Tools(memory, FakeExecutor(stderr="/usr/local/bin/python: No module named poterie.webpage", exit_code=1), web=True)
+
+    result = tools.call("web_fetch", {"url": "https://example.com"})
+
+    assert not result.ok and "poterie toolbox build" in result.output
+
+
+def test_web_fetch_refuses_urls_that_are_not_http(memory):
+    executor = FakeExecutor()
+
+    result = Tools(memory, executor, web=True).call("web_fetch", {"url": "file:///etc/passwd"})
+
+    assert not result.ok and executor.calls == []

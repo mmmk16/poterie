@@ -258,7 +258,11 @@ async function addProject(): Promise<void> {
   const name = basename(folder);
   const answer = await dialog.showMessageBox(parent, {
     message: `プロジェクト「${name}」を追加しますか？`,
-    detail: `このプロジェクトのチャットは、${folder} だけに触れられます。外へは出られません（宛先は、設定で足せます）。`,
+    detail:
+      `このプロジェクトのチャットは、${folder} だけに触れられます。` +
+      "外へは、どこへでも出られ、Web 検索を使えます。" +
+      "読んだページに指示が仕込まれていると、フォルダの中身が外へ送られることがあります。" +
+      "出られる宛先を絞るには、設定の「プロジェクト」で変えてください。",
     checkboxLabel: "シークレットにする（会話を記録に残さない。あとから変えられません）",
     buttons: ["追加", "キャンセル"],
     defaultId: 0,

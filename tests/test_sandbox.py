@@ -45,7 +45,7 @@ class ConnectedExecutor:
         return ExecResult("", "", 0, False)
 
 
-def make(docker, allowed_hosts=(), proxy_config=None):
+def make(docker, allowed_hosts=(), proxy_config=None, open_web=False):
     connected = []
 
     def connect(url, token):
@@ -53,7 +53,7 @@ def make(docker, allowed_hosts=(), proxy_config=None):
         return ConnectedExecutor(url)
 
     box = Sandbox(
-        FOLDERS, "tok", allowed_hosts, proxy_config, runner=docker, connect=connect
+        FOLDERS, "tok", allowed_hosts, proxy_config, open_web=open_web, runner=docker, connect=connect
     )
     return box, connected
 
@@ -273,3 +273,16 @@ def test_without_folders_the_tool_container_mounts_nothing_and_works_in_its_home
     tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
     assert option(tool, "-v") == []
     assert option(tool, "-w") == [sandbox.SCRATCH]
+
+
+def test_open_web_starts_the_proxy_with_the_open_settings(tmp_path):
+    docker = FakeDocker()
+    config = tmp_path / "squid.conf"
+    box, _ = make(docker, proxy_config=config, open_web=True)
+
+    box.start()
+
+    assert config.read_text() == sandbox.egress.open_config()
+    tool = next(c for c in docker.find("run") if sandbox.IMAGE in c)
+    assert any(word.startswith("HTTPS_PROXY=") for word in option(tool, "-e"))
+    assert box.blocked() == ["blocked.example"]

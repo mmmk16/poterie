@@ -27,6 +27,8 @@ export interface ProjectSettings {
   allowed_hosts: string[];
   /** シークレット。このプロジェクトのチャットは、記録に残らない。作るときに決め、あとから変えられない。 */
   secret: boolean;
+  /** 真なら、どの宛先にも出られ、Web 検索を使える。allowed_hosts は使わない。 */
+  open_web: boolean;
 }
 
 /** コアが動かしているプロジェクト。note は、ツールが使えない理由（使えるなら空）。 */

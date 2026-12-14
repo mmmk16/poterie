@@ -28,6 +28,7 @@ class Project:
     folders: tuple[Path, ...] = ()  # モデルが触れてよいフォルダ
     allowed_hosts: tuple[str, ...] = ()  # コンテナから出てよい宛先
     secret: bool = False  # 真なら、チャットを記録に残さない。作るときに決め、変えない
+    open_web: bool = False  # 真なら、どの宛先にも出られ、Web 検索を使える。allowed_hosts は使わない
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,11 @@ class Config:
         if project_id == DEFAULT_PROJECT_ID:
             return self.data_dir / "memory.md"
         return self.data_dir / "projects" / project_id / "memory.md"
+
+    @property
+    def search_config_path(self) -> Path:
+        """検索サーバ（SearXNG）の設定ファイル。立てるたびに書く。"""
+        return self.data_dir / "searxng-settings.yml"
 
     def proxy_config_path(self, project_id: str) -> Path:
         """そのプロジェクトの、出口の中継の設定ファイル。"""
@@ -137,6 +143,7 @@ def _project(table: dict) -> Project:
         folders=tuple(Path(folder).expanduser() for folder in table.get("folders", ())),
         allowed_hosts=tuple(table.get("allowed_hosts", ())),
         secret=table.get("secret") is True,
+        open_web=table.get("open_web") is True,
     )
 
 

@@ -13,6 +13,7 @@ from poterie.config import DEFAULT_PROJECT_ID, DEFAULT_PROJECT_NAME, PROJECT_ID,
 from poterie.files import write_atomically
 
 PROJECT_LISTS = ("folders", "allowed_hosts")
+PROJECT_FLAGS = ("secret", "open_web")
 LLM_KEYS = ("model", "context", "temperature", "top_p", "top_k", "presence_penalty", "reasoning")
 MIN_CONTEXT = 1024
 
@@ -53,6 +54,7 @@ def write(path: Path, values: dict) -> None:
             "folders": _unique(project["folders"]),
             "allowed_hosts": _unique(project["allowed_hosts"]),
             "secret": project["secret"],
+            "open_web": project["open_web"],
         }
         for project in values["projects"]
     ]
@@ -96,7 +98,7 @@ def _projects(values: dict) -> list[dict]:
     return [
         {"id": table.get("id", ""), "name": table.get("name", "")}
         | {key: list(table.get(key, [])) for key in PROJECT_LISTS}
-        | {"secret": table.get("secret") is True}
+        | {key: table.get(key) is True for key in PROJECT_FLAGS}
         for table in tables
     ]
 
@@ -166,8 +168,9 @@ def _validate_project(project: dict, data_dir: Path) -> None:
         items = project.get(key)
         if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
             raise InvalidSettings(f"{key} は文字列の並びで書くこと。")
-    if not isinstance(project.get("secret"), bool):
-        raise InvalidSettings("secret は true か false で書くこと。")
+    for key in PROJECT_FLAGS:
+        if not isinstance(project.get(key), bool):
+            raise InvalidSettings(f"{key} は true か false で書くこと。")
     for folder in project["folders"]:
         _validate_folder(folder, data_dir)
     for host in project["allowed_hosts"]:
