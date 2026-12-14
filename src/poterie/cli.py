@@ -204,6 +204,10 @@ def _chat_show(args, config, transport) -> int:
     if context := chat.get("context"):
         percent = round(100 * context["used"] / context["limit"])
         print(f"コンテキスト：{percent}%（{context['used']:,} / {context['limit']:,} トークン）")
+    if trim := chat.get("trim"):
+        print("コンテキストを空けるため、古い道具の結果は、モデルに渡していない。")
+        if trim["notes"]:
+            print(f"モデルが書いた引き継ぎ：\n{trim['notes']}")
     print()
     for message in chat["messages"]:
         # ツールとのやり取りは下の「操作の記録」にまとめるので、会話には出さない。

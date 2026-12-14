@@ -2,7 +2,7 @@ import pytest
 
 from poterie.agent import Agent
 from poterie.executor import Unavailable
-from poterie.llm import Reply, Stopped, ToolCall
+from poterie.llm import ContextOverflow, LLMError, Reply, Stopped, ToolCall
 from poterie.progress import Progress
 from poterie.projects import Workplace
 from poterie.memory import Memory
@@ -588,3 +588,163 @@ def test_system_prompt_tells_today_and_that_the_web_is_open(store, memory):
     system = llm.requests[0][0]["content"]
     assert "今日は 2026-12-14" in system
     assert "web_search" in system and "どこへでも" in system
+
+
+class Reader:
+    """read_file に、決まった長さの文章を返す道具。"""
+
+    memory = None
+
+    def __init__(self, size):
+        self._size = size
+        self.calls = 0
+
+    def definitions(self):
+        return []
+
+    def call(self, name, arguments):
+        from poterie.tools import ToolResult
+
+        self.calls += 1
+        return ToolResult(ok=True, output=f"{self.calls} 回目" + "あ" * self._size, log="読んだ")
+
+
+def read(number):
+    return Reply("", [ToolCall(f"r{number}", "read_file", {"path": "a.pdf", "pages": str(number)})], tokens=None)
+
+
+def reading_chat(store, llm, size=1000, limit=None, max_turns=20):
+    """「要約して」と頼み、道具が size 文字ずつ返すチャットを、最後まで回す。"""
+    chat_id = store.create_chat("要約して")
+    store.add_message(chat_id, "user", "要約して")
+    agent = Agent(store, llm, place(Reader(size)), max_turns=max_turns, context_limit=lambda: limit)
+    agent.run(chat_id)
+    return chat_id
+
+
+def tool_contents(request):
+    return [message["content"] for message in request if message["role"] == "tool"]
+
+
+def test_nothing_is_trimmed_while_the_context_has_room(store):
+    llm = FakeLLM(read(1), read(2), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=100_000)
+
+    assert store.trim(chat_id) is None
+    assert all("省いた" not in content for content in tool_contents(llm.requests[-1]))
+
+
+def test_old_results_are_trimmed_after_notes_when_the_context_is_nearly_full(store):
+    # まだ 1 度も使用量が分かっていないので、1 文字を 1 トークンと見る。3 回読むと 3,000 を超える。
+    llm = WatchingLLM(read(1), read(2), read(3), Reply("# 依頼\n要約する\n# 分かったこと\n1〜2 回目の中身"), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    notes_request, last_request = llm.requests[3], llm.requests[4]
+    assert llm.tool_names[3] == [] and "引き継ぎ" in notes_request[-1]["content"]  # 道具なしで、要点を書かせる
+    assert "3 回目" not in "".join(tool_contents(notes_request))  # 残す分は、要点の依頼に入れない
+    trim = store.trim(chat_id)
+    assert "1〜2 回目の中身" in trim["notes"]
+    contents = tool_contents(last_request)
+    assert "省いた" in contents[0] and "省いた" in contents[1] and contents[2].startswith("3 回目")
+    assert any("1〜2 回目の中身" in message["content"] for message in last_request if message["role"] == "user")
+    # 記録は全量のまま。要点は、発言としては残さない。
+    assert all("省いた" not in m["content"] for m in store.messages(chat_id))
+    assert [m["role"] for m in store.messages(chat_id)].count("assistant") == 4
+    assert store.get_chat(chat_id)["state"] == DONE
+
+
+def test_trim_stays_where_it_is_until_the_context_fills_again(store):
+    llm = FakeLLM(read(1), read(2), read(3), Reply("要点"), read(4), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    after_trim, next_turn = llm.requests[4], llm.requests[5]
+    assert next_turn[: len(after_trim)] == after_trim  # 先頭が同じなので、推論サーバのキャッシュが効く
+
+
+def test_trim_lowers_the_recorded_usage_so_that_it_is_not_repeated(store):
+    llm = FakeLLM(read(1), read(2), read(3), Reply("要点"), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    assert len(llm.requests) == 5  # 要点を頼むのは 1 回だけ
+
+
+def test_failing_to_write_notes_still_trims(store):
+    llm = FakeLLM(read(1), read(2), read(3), LLMError("推論サーバが 500 を返した。"), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    assert store.trim(chat_id)["notes"] == ""
+    assert store.get_chat(chat_id)["state"] == DONE
+
+
+def test_overflow_is_answered_by_trimming_and_trying_once_more(store):
+    # 上限が分からないので、送る前には省けない。推論サーバに断られてから省く。
+    llm = FakeLLM(read(1), read(2), ContextOverflow("推論サーバが 400 を返した。"), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm)
+
+    assert store.get_chat(chat_id)["state"] == DONE
+    contents = tool_contents(llm.requests[-1])
+    assert "省いた" in contents[0] and contents[1].startswith("2 回目")  # 直前の結果は残す
+    assert store.trim(chat_id)["notes"] == ""  # 余裕がないので、要点は頼まない
+
+
+def test_overflow_that_trimming_cannot_fix_fails_with_the_reason(store):
+    llm = FakeLLM(read(1), ContextOverflow("推論サーバが 400 を返した。"))
+
+    chat_id = reading_chat(store, llm)
+
+    chat = store.get_chat(chat_id)
+    assert chat["state"] == FAILED and "コンテキストに収まらない" in chat["note"]
+    assert len(llm.requests) == 2  # 省けるものがないので、やり直さない
+
+
+def test_chat_that_already_overflowed_can_go_on_with_the_next_message(store):
+    llm = FakeLLM(read(1), read(2), ContextOverflow("400"), ContextOverflow("400"))
+    chat_id = reading_chat(store, llm, size=5000)
+    assert store.get_chat(chat_id)["state"] == FAILED
+
+    store.add_message(chat_id, "user", "続けて")
+    agent = Agent(store, FakeLLM(Reply("続きです")), place(Reader(10)), max_turns=20, context_limit=lambda: 4000)
+    agent.run(chat_id)
+
+    assert store.get_chat(chat_id)["state"] == DONE
+
+
+class MeteringLLM(FakeLLM):
+    """使用量を返す。この見本では、2 文字が 1 トークン。"""
+
+    def complete(self, messages, tools, on_text=None, should_stop=None):
+        from poterie import context
+
+        reply = super().complete(messages, tools, on_text, should_stop)
+        sent = context.chars(messages) + len(reply.content)
+        return Reply(reply.content, reply.tool_calls, tokens=sent // 2)
+
+
+def test_estimate_follows_the_measured_usage_of_the_chat(store):
+    # 1 文字 1 トークンと見ると 3 回目で省くことになるが、実測は半分なので、6 回目まで省かない。
+    llm = MeteringLLM(*[read(number) for number in range(1, 7)], Reply("要点"), Reply("要約です"))
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    assert "引き継ぎ" in llm.requests[6][-1]["content"] and len(llm.requests) == 8
+    assert store.trim(chat_id)["notes"] == "要点"
+    assert store.get_chat(chat_id)["context_used"] < 4000 * 0.8
+
+
+def test_stopping_while_notes_are_written_leaves_no_half_written_notes(store):
+    def stopped_halfway(on_text, should_stop):
+        raise Stopped("# 依頼\n書きかけ")
+
+    llm = FakeLLM(read(1), read(2), read(3), stopped_halfway)
+
+    chat_id = reading_chat(store, llm, limit=4000)
+
+    assert store.get_chat(chat_id)["state"] == INTERRUPTED
+    assert all("書きかけ" not in message["content"] for message in store.messages(chat_id))
+    assert store.trim(chat_id) is None

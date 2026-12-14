@@ -342,3 +342,13 @@ def test_cli_runs_as_a_module():
 
     assert done.returncode == 0
     assert "core" in done.stdout
+
+
+def test_chat_show_tells_that_old_tool_results_are_not_sent(config, core, capsys):
+    CHAT["trim"] = {"until": 9, "notes": "# 依頼\nPDF の要約"}
+    try:
+        _, out = run(["chat", "show", "3"], config, core[0], capsys)
+    finally:
+        del CHAT["trim"]
+
+    assert "古い道具の結果は、モデルに渡していない" in out and "PDF の要約" in out

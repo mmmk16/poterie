@@ -202,3 +202,49 @@ def test_chats_made_before_projects_belong_to_the_default_project(tmp_path):
         db.execute("INSERT INTO chats (title, state, created_at, updated_at) VALUES ('古い', 'done', 't', 't')")
 
     assert Store(path).get_chat(1)["project_id"] == "default"
+
+
+def test_trim_is_unknown_until_set_and_the_latest_one_wins(store):
+    chat_id = store.create_chat("依頼")
+    assert store.trim(chat_id) is None
+
+    store.set_trim(chat_id, until=5, notes="")
+    store.set_trim(chat_id, until=9, notes="# 依頼\n要約")
+
+    assert store.trim(chat_id) == {"until": 9, "notes": "# 依頼\n要約"}
+    assert store.trim(store.create_chat("別")) is None
+
+
+def test_messages_carry_their_ids(store):
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "一")
+    store.add_message(chat_id, "assistant", "二")
+
+    first, second = store.messages(chat_id)
+    assert second["id"] > first["id"]
+
+
+def test_trim_goes_away_with_its_chat_or_its_project(store):
+    kept = store.create_chat("残す")
+    gone = store.create_chat("消す")
+    other = store.create_chat("別のプロジェクト", project_id="p1")
+    for chat_id in (kept, gone, other):
+        store.set_trim(chat_id, until=3, notes="要点")
+
+    store.delete_chat(gone)
+    store.delete_chats_of("p1")
+
+    assert store.trim(gone) is None and store.trim(other) is None
+    assert store.trim(kept) == {"until": 3, "notes": "要点"}
+
+
+def test_database_made_before_trims_gets_the_table(tmp_path):
+    path = tmp_path / "old.db"
+    old = Store(path)
+    chat_id = old.create_chat("依頼")
+    import sqlite3
+
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE trims")
+
+    assert Store(path).trim(chat_id) is None

@@ -138,6 +138,27 @@ function Item({ item }: { item: TimelineItem }) {
       </details>
     );
   }
+  if (item.kind === "trim") {
+    const text = "ここより前の道具の結果は、モデルに渡していません（コンテキストを空けるため）";
+    if (!item.notes) return <p className="trim">{text}</p>;
+    return (
+      <details className="trim">
+        <summary>{text}。モデルが書いた引き継ぎを見る</summary>
+        <MarkdownText text={item.notes} />
+      </details>
+    );
+  }
+  if (item.kind === "reading") {
+    return (
+      <>
+        {item.files.map((file) => (
+          <p key={file.text} className={file.complete ? "reading" : "reading partial"}>
+            📄 {file.text}
+          </p>
+        ))}
+      </>
+    );
+  }
   if (item.kind === "user") return <div className="message user">{item.text}</div>;
   return (
     <div className="message assistant">

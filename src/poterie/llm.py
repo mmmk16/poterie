@@ -37,6 +37,13 @@ class LLMError(Exception):
     """推論サーバが誤りを返した。文面は人間に見せる理由。"""
 
 
+class ContextOverflow(LLMError):
+    """送った並びが、コンテキストに収まらなかった。"""
+
+
+OVERFLOW_TYPE = "exceed_context_size_error"
+
+
 class Stopped(Exception):
     """読んでいる途中で、止めるよう言われた。content は、それまでに届いた本文。"""
 
@@ -123,8 +130,10 @@ class LLM:
             body["tools"] = tools
         with self._client.stream("POST", self._url, json=body) as response:
             if response.is_error:
-                detail = _reason((_loads(response.read().decode()) or {}).get("error"), "")
-                raise LLMError(f"推論サーバが {response.status_code} を返した。{detail}")
+                error = (_loads(response.read().decode()) or {}).get("error")
+                overflow = isinstance(error, dict) and error.get("type") == OVERFLOW_TYPE
+                kind = ContextOverflow if overflow else LLMError
+                raise kind(f"推論サーバが {response.status_code} を返した。{_reason(error, '')}")
             return read_stream(response.iter_lines(), on_text, should_stop)
 
 

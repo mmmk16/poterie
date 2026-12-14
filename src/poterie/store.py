@@ -48,6 +48,13 @@ CREATE TABLE IF NOT EXISTS operations (
     ok INTEGER NOT NULL,
     created_at TEXT NOT NULL
 );
+-- モデルに送るとき、どこまでの道具の結果を省くか。記録そのものは消さない。
+CREATE TABLE IF NOT EXISTS trims (
+    chat_id INTEGER PRIMARY KEY REFERENCES chats(id),
+    until INTEGER NOT NULL,  -- この id の発言までを省く
+    notes TEXT NOT NULL,     -- 省く前にモデルが書いた引き継ぎ。なければ空
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -146,6 +153,20 @@ class Store:
             )
         )
 
+    def set_trim(self, chat_id: int, until: int, notes: str) -> None:
+        """モデルに送るとき、until の発言までの道具の結果を省くことにする。前の位置は置き換える。"""
+        self._write(
+            lambda db: db.execute(
+                "INSERT OR REPLACE INTO trims (chat_id, until, notes, created_at) VALUES (?, ?, ?, ?)",
+                (chat_id, until, notes, _now()),
+            )
+        )
+
+    def trim(self, chat_id: int) -> dict | None:
+        """省いている位置と、そのときの引き継ぎ。省いていなければ None。"""
+        rows = self._read("SELECT until, notes FROM trims WHERE chat_id = ?", (chat_id,))
+        return rows[0] if rows else None
+
     def begin_work(self, chat_id: int) -> bool:
         """「作業中」に変える。すでに作業中なら何もせず False を返す。
 
@@ -181,6 +202,7 @@ class Store:
             if deleted:
                 db.execute("DELETE FROM messages WHERE chat_id = ?", (chat_id,))
                 db.execute("DELETE FROM operations WHERE chat_id = ?", (chat_id,))
+                db.execute("DELETE FROM trims WHERE chat_id = ?", (chat_id,))
             return deleted == 1
 
         return self._write(delete)
@@ -192,6 +214,7 @@ class Store:
             chats = "SELECT id FROM chats WHERE project_id = ?"
             db.execute(f"DELETE FROM messages WHERE chat_id IN ({chats})", (project_id,))
             db.execute(f"DELETE FROM operations WHERE chat_id IN ({chats})", (project_id,))
+            db.execute(f"DELETE FROM trims WHERE chat_id IN ({chats})", (project_id,))
             return db.execute("DELETE FROM chats WHERE project_id = ?", (project_id,)).rowcount
 
         return self._write(delete)

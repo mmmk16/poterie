@@ -480,3 +480,34 @@ def test_project_with_a_wrong_folder_is_refused_and_nothing_is_added(store, tmp_
     assert refused.status_code == 422 and "/no/such/folder" in refused.json()["detail"]
     assert not hasattr(projects, "added")
     assert not (tmp_path / ".poterie" / "config.toml").exists()
+
+
+def test_chat_carries_its_trim_and_message_ids(store):
+    app = create_app(store, StubAgent(store), TOKEN, FakeProjects())
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+    chat_id = store.create_chat("依頼")
+    store.add_message(chat_id, "user", "依頼")
+    assert client.get(f"/chats/{chat_id}").json()["trim"] is None
+
+    until = store.messages(chat_id)[0]["id"]
+    store.set_trim(chat_id, until=until, notes="要点")
+
+    body = client.get(f"/chats/{chat_id}").json()
+    assert body["trim"] == {"until": until, "notes": "要点"}
+    assert body["messages"][0]["id"] == until
+
+
+def test_pdf_reads_carry_the_pages_they_covered(store):
+    app = create_app(store, StubAgent(store), TOKEN, FakeProjects())
+    client = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
+    chat_id = store.create_chat("依頼")
+    read = "/w/a.PDF を読んだ（PDF、全 161 ページのうち 9〜20 ページ。続きは、pages に「21-」を渡すこと。）"
+    store.add_operation(chat_id, "read_file", {"path": "/w/a.PDF", "pages": "9-"}, read, ok=True)
+    store.add_operation(chat_id, "read_file", {"path": "/w/a.pdf"}, "失敗：全 3 ページのうち 9 ページはない", ok=False)
+    store.add_operation(chat_id, "read_file", {"path": "/w/a.txt"}, "/w/a.txt を読んだ。", ok=True)
+    store.add_operation(chat_id, "shell", {"command": "echo 全 3 ページ。"}, "全 3 ページ。", ok=True)
+
+    operations = client.get(f"/chats/{chat_id}").json()["operations"]
+
+    assert operations[0]["pages"] == {"total": 161, "first": 9, "last": 20}
+    assert all("pages" not in operation for operation in operations[1:])

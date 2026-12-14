@@ -81,7 +81,13 @@ def start(
     llm_server = llm_server or LLMServer(config.llm, config.llm_url, config.llm_log_path)
     llm_server.launch()
     llm_server.wait_until_ready(should_stop)
-    agent = Agent(store, LLM(config.llm_url), projects.workplace, config.max_turns)
+    agent = Agent(
+        store,
+        LLM(config.llm_url),
+        projects.workplace,
+        config.max_turns,
+        context_limit=llm_server.context_size,
+    )
 
     try:
         token = secrets.token_urlsafe(32)

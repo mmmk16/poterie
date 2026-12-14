@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks, Body, Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from poterie import settings
+from poterie import pdf, settings
 from poterie.agent import Agent
 from poterie.auth import bearer_guard
 from poterie.config import DEFAULT_PROJECT_ID, Project
@@ -131,9 +131,10 @@ def create_app(
         messages = store.messages(chat_id)
         return chat | {
             "messages": messages,
-            "operations": store.operations(chat_id),
+            "operations": [_with_pages(operation) for operation in store.operations(chat_id)],
             "progress": progress.get(chat_id),
             "context": context_usage(chat),
+            "trim": store.trim(chat_id),
         }
 
     @app.delete("/chats/{chat_id}")
@@ -242,3 +243,13 @@ def create_app(
             return settings.read(settings_path)
 
     return app
+
+
+def _with_pages(operation: dict) -> dict:
+    """PDF を読めた操作に、読んだページの範囲を付ける。画面が、どこまで読んだかを出すのに使う。"""
+    if operation["tool"] != "read_file" or not operation["ok"]:
+        return operation
+    if not pdf.is_pdf(str(operation["args"].get("path", ""))):
+        return operation
+    pages = pdf.pages_of(operation["result"])
+    return operation | {"pages": pages} if pages else operation

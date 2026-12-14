@@ -54,6 +54,8 @@ class Records:
     get_chat = _routed("get_chat")
     set_state = _routed("set_state")
     set_context_used = _routed("set_context_used")
+    set_trim = _routed("set_trim")
+    trim = _routed("trim")
     begin_work = _routed("begin_work")
     delete_chat = _routed("delete_chat")
     add_message = _routed("add_message")

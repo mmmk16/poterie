@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
+from poterie import pdf
 from poterie.executor import Executor, ExecutorUnavailable, ExecResult
 from poterie.memory import Memory, MemoryTooLarge
 from poterie.search import SearchError, SearchResult
@@ -82,7 +83,7 @@ class Tools:
         search: Search | None = None,
         web: bool = False,
         page_limit: int = 6000,
-        pdf_limit: int = 8000,
+        pdf_limit: int = 24000,
     ):
         self.memory = memory
         self._executor = executor
@@ -237,7 +238,7 @@ class Tools:
         return ToolResult(ok=_succeeded(result), output=output, log=f"$ {command}\n{output}")
 
     def _read_file(self, path: str, pages: str = "") -> ToolResult:
-        if path.lower().endswith(".pdf"):
+        if pdf.is_pdf(path):
             return self._read_pdf(path, pages)
         result = self._run(["cat", "--", path])
         if not _succeeded(result):
@@ -247,8 +248,8 @@ class Tools:
     def _read_pdf(self, path: str, pages: str) -> ToolResult:
         """長さは、コンテナの側でページの切れ目に合わせて切る。ここでは縮めない。
 
-        上限は、コマンドの出力（output_limit）より小さくする。PDF はほぼ毎回上限まで返るので、
-        同じ大きさでは、1 回でコンテキストの半分を使ってしまう。
+        上限は 21,000 トークンほど（日本語で 1 文字が約 0.9 トークン）。コンテキストが 131,072 なら 6 分の 1。
+        小さくすると、長い PDF を読み切る前に、周回の上限が来る。
         """
         result = self._run(PDF_COMMAND + [path, pages.strip(), str(self._pdf_limit)])
         if not _succeeded(result):

@@ -37,6 +37,8 @@ export interface Project extends ProjectSettings {
 }
 
 export interface Message {
+  /** コアが振る番号。 */
+  id?: number;
   role: "user" | "assistant" | "tool";
   content: string;
 }
@@ -46,6 +48,8 @@ export interface Operation {
   args: Record<string, unknown>;
   result: string;
   ok: boolean;
+  /** PDF を読めた操作にだけ付く。読んだページの範囲（1 から数える）。 */
+  pages?: { total: number; first: number; last: number };
 }
 
 /** 作業中の途中経過。text はできているところまでの答え、activity はいましていること。 */
@@ -67,6 +71,17 @@ export interface ChatDetail extends Chat {
   progress: Progress | null;
   /** まだモデルを呼んでいないか、上限が分からなければ null。 */
   context: ContextUsage | null;
+  /** 省いていなければ null。 */
+  trim: Trim | null;
+}
+
+/**
+ * コンテキストを空けるために、モデルに渡していない範囲。記録は残っている。
+ * until の発言までの道具の結果を省いている。notes は、省く前にモデルが書いた引き継ぎ（なければ空）。
+ */
+export interface Trim {
+  until: number;
+  notes: string;
 }
 
 /** 部品（コンテナのツール、推論サーバ）が使えるか。note は使えない理由。 */

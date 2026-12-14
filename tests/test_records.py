@@ -122,3 +122,14 @@ def test_deleting_the_chats_of_a_project_covers_both_kinds_and_any_state(records
     assert [chat["id"] for chat in records.list_chats()] == [kept]
     assert records.messages(saved) == [] and records.operations(saved) == []
     assert records.get_chat(secret) is None
+
+
+def test_trim_of_a_secret_chat_never_touches_the_database_file(records, db_path):
+    saved = records.create_chat("ふつう")
+    secret = records.create_chat("秘密", secret=True)
+    records.set_trim(saved, until=3, notes="ふつうの要点")
+    records.set_trim(secret, until=5, notes="ひみつの要点")
+
+    assert records.trim(secret) == {"until": 5, "notes": "ひみつの要点"}
+    assert records.trim(saved) == {"until": 3, "notes": "ふつうの要点"}
+    assert "ひみつの要点".encode() not in db_path.read_bytes()

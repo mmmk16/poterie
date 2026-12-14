@@ -5,7 +5,8 @@ import json
 import threading
 from collections.abc import Callable, Sequence
 
-from poterie.llm import LLM, Reply, Stopped, ToolCall
+from poterie import context
+from poterie.llm import LLM, ContextOverflow, LLMError, Reply, Stopped, ToolCall
 from poterie.loops import Repeats
 from poterie.progress import Progress
 from poterie.records import Records
@@ -89,6 +90,25 @@ WRAP_UP_REQUEST = (
 WRAP_UP_NOTE = "\n\n※ {reason}ので、ここまでで答えました。続きは、もう一度頼んでください。"
 WRAP_UP_MARK = "（途中で打ち切り）"
 
+# 送る量の見積もりが、上限のこの割合を超えたら、古い道具の結果を省く。省くときは、TRIM_TO まで一度に減らす。
+# 少しずつ省くと、送る文の先頭が毎回変わり、推論サーバのキャッシュが効かなくなる。
+TRIM_AT = 0.8
+TRIM_TO = 0.5
+# 引き継ぎを書かせるのに空けておく、上限に対する割合。
+NOTES_ROOM = 0.1
+NOTES_REQUEST = """\
+（コアからの知らせ）コンテキストが残り少ないので、このあと、古い道具の結果を省きます。
+省いたあとも作業を続けられるように、続きを担う別の担当への引き継ぎを書いてください。道具は使えません。
+前の引き継ぎがあれば、その内容も含めて書き直してください。
+次の見出しで、簡潔に書いてください。数字・名前・ファイルのパスとページは、正確に写してください。
+
+# 依頼
+# 分かったこと
+# 決めたこと
+# 残っている作業と次の一手"""
+TRIMMING = "コンテキストを整理中"
+TOO_LARGE = "コンテキストに収まらない。1 回の道具の結果か、依頼が大きすぎる。{error}"
+
 NOTE_LENGTH = 80
 STOPPED_NOTE = "中止しました"
 INTERRUPTED_RESULT = "中断されたため、このツールは実行されなかった。"
@@ -105,11 +125,14 @@ class Agent:
         max_turns: int,
         progress: Progress | None = None,
         today: Callable[[], datetime.date] = datetime.date.today,
+        context_limit: Callable[[], int | None] = lambda: None,
     ):
         """workplaces は、プロジェクトの id から、そのチャットが使えるもの（ツール・フォルダ・宛先）を返す。
 
         today は今日の日付。モデルに伝える。時刻は伝えない（日が変わるまで、プロンプトの文面を同じに保つ）。
+        context_limit は、コンテキストの大きさ（トークン数）を返す。分からなければ None。
         """
+        self._context_limit = context_limit
         self._today = today
         self.progress = progress or Progress()  # 途中経過と、チャットごとの止める印
         self._workplaces = workplaces
@@ -177,7 +200,25 @@ class Agent:
     def _ask(
         self, chat_id: int, place: Workplace, remaining: int | None = None, wrap_up: bool = False
     ) -> Reply:
-        """モデルに次の返答を尋ねる。wrap_up なら、ツールを渡さず、ここまでの答えを書かせる。"""
+        """モデルに次の返答を尋ねる。wrap_up なら、ツールを渡さず、ここまでの答えを書かせる。
+
+        コンテキストに収まらなければ、古い道具の結果を省く。送る前の見積もりで省き、
+        それでも推論サーバに断られたら、もう 1 度省いて、1 回だけやり直す。
+        """
+        limit = self._context_limit()
+        if limit is not None:
+            self._trim(chat_id, place, limit)
+        try:
+            return self._complete(chat_id, place, remaining, wrap_up)
+        except ContextOverflow as error:
+            if not self._trim(chat_id, place, limit=None):
+                raise LLMError(TOO_LARGE.format(error=error)) from None
+        try:
+            return self._complete(chat_id, place, remaining, wrap_up)
+        except ContextOverflow as error:
+            raise LLMError(TOO_LARGE.format(error=error)) from None
+
+    def _complete(self, chat_id: int, place: Workplace, remaining: int | None, wrap_up: bool) -> Reply:
         messages = self._messages(chat_id, place)
         # 添える文は、この呼び出しの末尾にだけ足す。記録には残さない。
         # 先頭のシステムプロンプトは変えない。変えると、推論サーバのキャッシュが効かなくなる。
@@ -194,6 +235,57 @@ class Agent:
         if reply.tokens is not None:  # コンテキストの使用量として見せる
             self._store.set_context_used(chat_id, reply.tokens)
         return reply
+
+    def _trim(self, chat_id: int, place: Workplace, limit: int | None) -> bool:
+        """古い道具の結果を、モデルに送らないことにする。省いたら真。記録は変えない。
+
+        limit があれば、見積もりが TRIM_AT を超えたときだけ、TRIM_TO に収まる位置まで省く。
+        なければ（推論サーバに断られたあと）、直前の結果だけを残して省く。
+        余裕があれば、省く前に、モデルに引き継ぎを書かせる。
+        """
+        history = self._store.messages(chat_id)
+        old = self._store.trim(chat_id)
+        system = self._system(place)
+        definitions = json.dumps(place.tools.definitions(), ensure_ascii=False)
+        overhead = len(system) + len(definitions)
+        used = self._store.get_chat(chat_id)["context_used"]
+        rate = context.rate(used, overhead, context.view(history, old))
+
+        def tokens(view: list[dict]) -> float:
+            return rate * (overhead + context.chars(view))
+
+        if limit is not None and tokens(context.view(history, old)) <= limit * TRIM_AT:
+            return False
+        until = context.cut(
+            history, old, lambda view: limit is not None and tokens(view) <= limit * TRIM_TO
+        )
+        if until is None:
+            return False
+        notes = old["notes"] if old else ""
+        leaving = context.view([row for row in history if row["id"] <= until], old)
+        if limit is not None and tokens(leaving) + limit * NOTES_ROOM <= limit:
+            notes = self._write_notes(chat_id, system, leaving) or notes
+        self._store.set_trim(chat_id, until, notes)
+        if used is not None:
+            # 使用量の記録も減らす。古い値のままだと、次の見積もりが多く出て、また省いてしまう。
+            seen = context.measured(context.view(history, {"until": until, "notes": notes}))
+            self._store.set_context_used(chat_id, round(tokens(seen)))
+        return True
+
+    def _write_notes(self, chat_id: int, system: str, leaving: list[dict]) -> str:
+        """省く部分の引き継ぎを、モデルに書かせる。書けなければ空文字（省くことは、それでもできる）。"""
+        messages = [{"role": "system", "content": system}] + _fill_missing_results(leaving)
+        messages.append({"role": "user", "content": NOTES_REQUEST})
+        self.progress.set_activity(chat_id, TRIMMING)
+        try:
+            reply = self._llm.complete(messages, [], should_stop=lambda: self._should_stop(chat_id))
+        except Stopped:
+            raise Stopped("") from None  # 書きかけの引き継ぎを、答えとして残さない
+        except Exception:
+            return ""
+        finally:
+            self.progress.set_activity(chat_id, "")
+        return reply.content.strip()
 
     def _stopped(self, chat_id: int, stopped: Stopped) -> tuple[str, str]:
         if stopped.content:  # 途中までの答えは、発言として残す
@@ -244,21 +336,26 @@ class Agent:
         return result, repeated
 
     def _messages(self, chat_id: int, place: Workplace) -> list[dict]:
-        """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。"""
+        """システムプロンプト、memory.md、これまでの発言をモデルに渡す形に組み立てる。
+
+        古い道具の結果は、覚えている位置まで省く。
+        """
+        history = context.view(self._store.messages(chat_id), self._store.trim(chat_id))
+        return [{"role": "system", "content": self._system(place)}] + _fill_missing_results(history)
+
+    def _system(self, place: Workplace) -> str:
         memory = place.tools.memory
         if memory is None:
             guide, section = NO_MEMORY_GUIDE, ""
         else:
             guide = MEMORY_GUIDE.format(limit=memory.limit)
             section = MEMORY_SECTION.format(memory=memory.read() or "（まだ何も書かれていない）")
-        system = SYSTEM_PROMPT.format(
+        return SYSTEM_PROMPT.format(
             today=self._today().isoformat(),
             memory_guide=guide,
             memory=section,
             folders=_folders_guide(place),
         )
-        history = [_to_wire(message) for message in self._store.messages(chat_id)]
-        return [{"role": "system", "content": system}] + _fill_missing_results(history)
 
 
 def _folders_guide(place: Workplace) -> str:
@@ -278,15 +375,6 @@ def _network_guide(place: Workplace) -> str:
     if not place.allowed_hosts:
         return NETWORK_CLOSED
     return NETWORK_LIMITED.format(hosts="、".join(place.allowed_hosts))
-
-
-def _to_wire(message: dict) -> dict:
-    wire = {"role": message["role"], "content": message["content"]}
-    if message["tool_calls"]:
-        wire["tool_calls"] = message["tool_calls"]
-    if message["tool_call_id"] is not None:
-        wire["tool_call_id"] = message["tool_call_id"]
-    return wire
 
 
 def _fill_missing_results(history: list[dict]) -> list[dict]:

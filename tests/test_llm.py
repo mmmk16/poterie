@@ -4,7 +4,7 @@ import httpx
 
 import pytest
 
-from poterie.llm import LLM, LLMError, Stopped, ToolCall, read_stream
+from poterie.llm import ContextOverflow, LLM, LLMError, Stopped, ToolCall, read_stream
 
 
 def chunk(delta: dict, finish_reason: str | None = None) -> str:
@@ -243,3 +243,30 @@ def test_request_asks_for_usage():
     make_llm({"content": "はい"}, seen).complete([{"role": "user", "content": "やあ"}], tools=[])
 
     assert json.loads(seen[0].content)["stream_options"] == {"include_usage": True}
+
+
+def test_context_overflow_is_told_apart_from_other_refusals():
+    """形は、llama.cpp のソース（server-context.cpp）で確かめたもの。"""
+    errors = {
+        "over": {
+            "code": 400,
+            "message": "request (33615 tokens) exceeds the available context size (32768 tokens), try increasing it",
+            "type": "exceed_context_size_error",
+            "n_prompt_tokens": 33615,
+            "n_ctx": 32768,
+        },
+        "other": {"code": 400, "message": "tools param requires --jinja flag", "type": "invalid_request_error"},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": errors[request.headers["x-case"]]})
+
+    def ask(case):
+        client = httpx.Client(transport=httpx.MockTransport(handler), headers={"x-case": case})
+        LLM("http://llm.test", client=client).complete([], tools=[])
+
+    with pytest.raises(ContextOverflow, match="33615 tokens"):
+        ask("over")
+    with pytest.raises(LLMError) as other:
+        ask("other")
+    assert not isinstance(other.value, ContextOverflow)

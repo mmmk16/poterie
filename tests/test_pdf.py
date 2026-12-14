@@ -102,3 +102,22 @@ def test_password_protected_pdf_says_so(tmp_path, monkeypatch):
 
     with pytest.raises(pdf.PdfError, match="パスワード"):
         pdf.read(str(tmp_path / "locked.pdf"))
+
+
+@pytest.mark.parametrize(
+    ("text", "pages"),
+    [
+        ("全 5 ページ。", {"total": 5, "first": 1, "last": 5}),
+        ("全 161 ページのうち 2 ページ。続きは、pages に「3-」を渡すこと。", {"total": 161, "first": 2, "last": 2}),
+        ("/w/a.pdf を読んだ（PDF、全 161 ページのうち 9〜20 ページ。続きは…）", {"total": 161, "first": 9, "last": 20}),
+        ("/w/a.pdf を読んだ。", None),
+        ("", None),
+    ],
+)
+def test_pages_are_read_back_from_the_header(text, pages):
+    assert pdf.pages_of(text) == pages
+
+
+def test_pages_are_read_back_from_what_read_wrote(book):
+    assert pdf.pages_of(pdf.read(book, "2-3")) == {"total": 5, "first": 2, "last": 3}
+    assert pdf.pages_of(pdf.read(book)) == {"total": 5, "first": 1, "last": 5}

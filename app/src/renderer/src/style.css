@@ -538,6 +538,28 @@ input[type="radio"] {
   max-height: 320px;
   overflow-y: auto;
 }
+.trim {
+  margin: 10px 0;
+  padding: 6px 0;
+  border-top: 1px dashed var(--separator);
+  border-bottom: 1px dashed var(--separator);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.trim h1,
+.trim h2,
+.trim h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+}
+.reading {
+  margin: 4px 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+.reading.partial {
+  color: var(--orange);
+}
 .hint,
 .working {
   color: var(--secondary);

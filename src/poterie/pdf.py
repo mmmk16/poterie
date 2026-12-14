@@ -1,5 +1,7 @@
 """PDF から文章を取り出す。ツール用コンテナの中で動く。
 
+is_pdf と pages_of だけは、ホストのコアも使う（pypdfium2 は要らない）。
+
 使い方: python -m poterie.pdf <パス> [ページ] [文字数の上限]
 ページは「5」「11-20」「11-」。省くか空文字なら、先頭から。
 """
@@ -7,8 +9,9 @@
 import re
 import sys
 
-DEFAULT_LIMIT = 8000
+DEFAULT_LIMIT = 24000
 _PAGES = re.compile(r"(\d+)\s*(-\s*(\d*))?")
+_HEADER = re.compile(r"全 (\d+) ページ(?:のうち (\d+)(?:〜(\d+))? ページ)?。")
 
 
 class PdfError(Exception):
@@ -42,6 +45,22 @@ def read(path: str, pages: str = "", limit: int = DEFAULT_LIMIT) -> str:
             f"全 {total} ページのうち {span}には、文字が入っていない。画像だけの PDF（スキャン）は読めない。"
         )
     return f"{_header(total, wanted[0], last)}\n\n" + "\n\n".join(blocks)
+
+
+def is_pdf(path: str) -> bool:
+    """PDF かどうかは、拡張子だけで決める。"""
+    return path.lower().endswith(".pdf")
+
+
+def pages_of(text: str) -> dict | None:
+    """read が先頭の行に書いた範囲を、読み戻す。文の途中にあってもよい。なければ None。"""
+    found = _HEADER.search(text)
+    if not found:
+        return None
+    total = int(found[1])
+    first = int(found[2]) if found[2] else 1
+    last = int(found[3]) if found[3] else first if found[2] else total
+    return {"total": total, "first": first, "last": last}
 
 
 def main(argv: list[str]) -> int:
