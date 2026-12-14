@@ -10,7 +10,8 @@ RUN apt-get update \
 
 COPY pyproject.toml /opt/poterie/
 COPY src /opt/poterie/src
-RUN pip install --no-cache-dir /opt/poterie
+# [toolbox]：コンテナの中だけで使うもの（PDF を読む pypdfium2）。
+RUN pip install --no-cache-dir "/opt/poterie[toolbox]"
 
 RUN useradd --create-home --uid 1000 poterie
 USER poterie

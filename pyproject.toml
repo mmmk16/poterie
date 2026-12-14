@@ -10,11 +10,15 @@ dependencies = [
     "tomli-w>=1.2.0",
 ]
 
+[project.optional-dependencies]
+# ツール用コンテナにだけ入れるもの。ホストのコアには要らない。
+toolbox = ["pypdfium2"]
+
 [project.scripts]
 poterie = "poterie.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "pypdfium2"]
 
 [build-system]
 requires = ["hatchling"]

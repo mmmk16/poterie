@@ -160,6 +160,78 @@ def test_read_file_failure_returns_the_reason(tmp_path):
     assert "No such file" in result.output
 
 
+def test_read_file_turns_a_pdf_into_text_in_the_container(tmp_path):
+    executor = FakeExecutor(stdout="全 3 ページ。\n\n--- 1 ページ ---\n本文\n")
+    tools = Tools(Memory(tmp_path / "m.md", limit=20), executor, pdf_limit=500)
+
+    result = tools.call("read_file", {"path": "docs/a b.PDF"})
+
+    # -I：作業フォルダにある同名のファイル（re.py など）を、読み込ませない。
+    assert executor.calls[0]["argv"] == ["python", "-I", "-m", "poterie.pdf", "docs/a b.PDF", "", "500"]
+    assert result.ok and result.output.startswith("全 3 ページ。")
+    assert result.log == "docs/a b.PDF を読んだ（PDF、全 3 ページ。）"
+
+
+@pytest.mark.parametrize(("given", "passed"), [("11-20", "11-20"), (" 5 ", "5"), ("", ""), (5, "5")])
+def test_read_file_passes_the_pages_of_a_pdf(tmp_path, given, passed):
+    executor = FakeExecutor(stdout="全 30 ページのうち 11〜20 ページ。\n")
+    tools = make_tools(tmp_path, executor)
+
+    tools.call("read_file", {"path": "a.pdf", "pages": given})
+
+    assert executor.calls[0]["argv"][-2] == passed
+
+
+def test_read_file_offers_pages_as_an_optional_argument(tools):
+    function = next(d["function"] for d in tools.definitions() if d["function"]["name"] == "read_file")
+
+    assert "PDF" in function["description"]
+    assert list(function["parameters"]["properties"]) == ["path", "pages"]
+    assert function["parameters"]["required"] == ["path"]
+
+
+def test_read_file_ignores_pages_for_other_files(tmp_path):
+    executor = FakeExecutor(stdout="中身")
+    tools = make_tools(tmp_path, executor)
+
+    result = tools.call("read_file", {"path": "a.txt", "pages": "2", "extra": 1})
+
+    assert executor.calls[0]["argv"] == ["cat", "--", "a.txt"] and result.ok
+
+
+def test_read_file_returns_the_reason_a_pdf_cannot_be_read(tmp_path):
+    reason = "全 2 ページのうち 1〜2 ページには、文字が入っていない。"
+    tools = make_tools(tmp_path, FakeExecutor(stderr=reason, exit_code=1))
+
+    result = tools.call("read_file", {"path": "scan.pdf"})
+
+    assert not result.ok and reason in result.output
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "/usr/local/bin/python: No module named poterie.pdf",
+        "Traceback…\nModuleNotFoundError: No module named 'pypdfium2'",
+    ],
+)
+def test_read_file_of_a_pdf_with_an_old_image_tells_how_to_rebuild(tmp_path, stderr):
+    tools = make_tools(tmp_path, FakeExecutor(stderr=stderr, exit_code=1))
+
+    result = tools.call("read_file", {"path": "a.pdf"})
+
+    assert not result.ok and "poterie toolbox build" in result.output and "起動し直す" in result.output
+    assert stderr.splitlines()[-1] in result.output  # 実際のエラーも添える
+
+
+def test_missing_module_in_a_shell_command_is_not_blamed_on_the_image(tmp_path):
+    tools = make_tools(tmp_path, FakeExecutor(stderr="ModuleNotFoundError: No module named 'requests'", exit_code=1))
+
+    result = tools.call("shell", {"command": "python a.py"})
+
+    assert "toolbox build" not in result.output
+
+
 def test_write_file_sends_content_on_stdin_and_never_builds_a_command_from_the_path(tmp_path):
     executor = FakeExecutor()
     tools = make_tools(tmp_path, executor)
@@ -317,7 +389,8 @@ def test_web_fetch_with_an_old_image_tells_how_to_rebuild(memory):
 
     result = tools.call("web_fetch", {"url": "https://example.com"})
 
-    assert not result.ok and "poterie toolbox build" in result.output
+    assert not result.ok and "poterie toolbox build" in result.output and "起動し直す" in result.output
+    assert "No module named poterie.webpage" in result.output  # 実際のエラーも添える
 
 
 def test_web_fetch_refuses_urls_that_are_not_http(memory):

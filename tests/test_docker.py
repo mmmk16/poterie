@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import pytest
+from sample_pdf import make_pdf
 
 from poterie.memory import Memory
 from poterie.sandbox import Sandbox
@@ -156,6 +157,16 @@ def test_web_fetch_reads_a_page_as_text_through_the_proxy(open_box, folder):
 
     assert result.ok, result.output
     assert result.output.startswith("# Welcome to Python.org") and "<div" not in result.output
+
+
+def test_read_file_reads_a_pdf_as_text(executor, folder):
+    (folder / "book.pdf").write_bytes(make_pdf(["First page", "Second page"]))
+    tools = Tools(Memory(folder / "memory.md", 100), executor, cwd=str(folder))
+
+    result = tools.call("read_file", {"path": "book.pdf", "pages": "2"})
+
+    assert result.ok, result.output
+    assert result.output.startswith("全 2 ページのうち 2 ページ。") and "Second page" in result.output
 
 
 def test_search_server_starts_and_answers(folder):
